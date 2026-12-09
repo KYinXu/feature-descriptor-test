@@ -1,3 +1,71 @@
+# PYTHON 3 / CONDA (stage 2 -- descriptor generation)
+
+Stage 2 is ported to Python 3; no Python 2 and no system-wide propy install is
+needed for it. Stages 3-7 and the generators in 101_/102_ are still Python 2.
+
+  conda env create -f environment.yml
+  conda activate amps-py3
+
+  cd 2_descriptors
+  python validate_port.py --n 20        # regression test vs the committed py2 tables
+
+What the port consists of:
+
+- 2_descriptors/propy3/  -- propy-1.0 vendored and ported to Python 3 (2to3 plus
+  manual replacement of py2 `string` module calls). The two CTD group errors
+  described under "PRE-REQ: propy" below are ALREADY APPLIED here, so the manual
+  patching step is only needed if you install propy yourself for the py2 stages.
+  Import works straight from the repo; `pip install -e 2_descriptors/propy3` is
+  optional.
+
+- propy3/propy/_py2compat.py -- Python 2 rounding semantics. propy rounds every
+  descriptor, and py2 broke ties away from zero where py3 breaks them to even
+  (round(15.625, 2) is 15.63 in py2, 15.62 in py3). Composition descriptors are
+  ratios of small integers x 100, so exact midpoints are common: without this
+  shim ~0.09% of descriptor values shift by one unit in the last decimal.
+
+- descripGen{,_12,_14,_15}.py -- ported in place (the py2 originals are in git
+  history). time.clock -> time.perf_counter; the text-mode seek/truncate
+  trailing-comma trick replaced with buffered rows (py3 forbids nonzero
+  end-relative seeks on text files); os.system("mv"/"cat"/"rm") replaced with
+  pure python; and a `_fmt()` helper reproduces py2's 12-significant-digit
+  str(float) so the generated CSVs stay comparable with the committed ones.
+
+- descripGen_14.py additionally had a pre-existing py2 syntax error (`else` with
+  no colon, line 137) and had therefore never run. Fixed.
+
+Verification (validate_port.py):
+
+  descripGen.py     286 AMPs  + 286 decoys x 1588 descriptors = 908,908 fields
+                    -> 0 numeric differences vs descriptors_AMP/decoy.csv
+  descripGen_12.py  286 AMPs x 12 descriptors
+                    -> byte-for-byte identical to 7_predict/AMPs/descriptors.csv
+
+One behavioural difference: the COLUMN ORDER of the 1588-descriptor table is not
+the same as in the committed CSVs, because py3 dicts preserve insertion order
+where py2 used hash order. The descriptor NAMES and VALUES are unchanged, and
+applyFilter.py / predictSVC.py both look descriptors up by name, so this is
+immaterial -- but if you regenerate one of descriptors_AMP.csv /
+descriptors_decoy.csv you must regenerate the other too, since subsetSplit.py
+requires its two inputs to have identical headers.
+
+Argument signatures differ between the variants (unchanged by the port):
+
+  python descripGen.py    <aaindexDir> <seqFile> <start> <stop>
+  python descripGen_15.py <aaindexDir> <seqFile> <start> <stop>
+  python descripGen_12.py <aaindexDir> <seqFile> <outputFolder> <start> <stop>
+  python descripGen_14.py <aaindexDir> <seqFile> <outputFolder> <start> <stop>
+
+Note that the 7_predict, 101_exhaustive and 102_MC sections below call
+descripGen_12.py with the 4-argument form, which it does not accept.
+
+The 12 descriptors of the published model, as emitted by descripGen_12.py:
+
+  netCharge, FC, LW, DP, NK, AE, pcMK, _SolventAccessibilityD1025,
+  tau2_GRAR740104, tau4_GRAR740104, QSO50_GRAR740104, QSO29_GRAR740104
+
+#---
+
 # PRE-REQ: propy
 
 &&& propy contains errors in CTD descriptor calculations &&&

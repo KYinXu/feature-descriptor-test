@@ -127,3 +127,6 @@ aaindex/
 *.h5
 *.hdf5
 *.joblib
+
+# pip artifacts
+*.whl

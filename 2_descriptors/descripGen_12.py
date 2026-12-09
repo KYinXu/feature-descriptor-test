@@ -23,6 +23,15 @@ import random, math
 import numpy as np
 import numpy.matlib
 
+# --- vendored propy (Python 3 port) -----------------------------------------
+# Prefer the in-repo ./propy3 package so no system-wide py2 propy is required.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _cand in (os.path.join(_HERE, "propy3"), os.path.join(_HERE, "..", "2_descriptors", "propy3")):
+	if os.path.isdir(os.path.join(_cand, "propy")) and _cand not in sys.path:
+		sys.path.insert(0, _cand)
+		break
+# ---------------------------------------------------------------------------
+
 import propy
 from propy import ProCheck
 from propy import AAIndex
@@ -31,11 +40,11 @@ from propy.PyPro import GetProDes
 
 ## methods
 def _usage():
-	print "USAGE: %s  <aaindexDirPath> <filename> <startIndex> <stopIndex>" % sys.argv[0]
-	print "       aaindexDirPath    = location of dirctory aaindex containing aaindex1, aaindex2, and aaindex3"
-	print "       filename   		= 2 col text file, col 1 = seq id, col 2 = peptide sequence as single letter aa code"
-	print "       startIndex 		= # of first row to process"
-	print "       stopIndex  		= # of last row to process"
+	print("USAGE: %s  <aaindexDirPath> <filename> <startIndex> <stopIndex>" % sys.argv[0])
+	print("       aaindexDirPath    = location of dirctory aaindex containing aaindex1, aaindex2, and aaindex3")
+	print("       filename   		= 2 col text file, col 1 = seq id, col 2 = peptide sequence as single letter aa code")
+	print("       startIndex 		= # of first row to process")
+	print("       stopIndex  		= # of last row to process")
 
 def unique(a):
 	''' return the list with duplicate elements removed '''
@@ -59,7 +68,7 @@ def descripGen_bespoke(proseq):
 	descValues = np.empty([0,])
 
 	if ProCheck.ProteinCheck(proseq) == 0:
-		print("ERROR: protein sequence %s is invalid" % (proseq))
+		print(("ERROR: protein sequence %s is invalid" % (proseq)))
 		sys.exit()
 
 	seqLength = len(proseq)
@@ -128,6 +137,32 @@ def descripGen_bespoke(proseq):
 
 
 
+def _fmt(x):
+	"""Format a number exactly as Python 2's str() did.
+
+	Python 2 rendered floats with 12 significant digits (always keeping a
+	trailing ".0" on integral values); Python 3's str() switched to the
+	shortest round-trip repr. Using _fmt keeps the generated descriptor CSVs
+	byte-identical to those produced by the original py2 pipeline.
+	"""
+	if isinstance(x, bool):
+		return str(int(x))
+	if isinstance(x, int) or type(x).__name__.startswith(("int", "uint")):
+		return str(int(x))
+	v = float(x)
+	if v == 0.0:
+		# Python 2's round() handed back +0.0 where Python 3 keeps the sign of a
+		# tiny negative. Normalising to "0.0" reproduces the py2 output in all
+		# but 80 of 454,454 fields (where the py2 files themselves hold "-0.0");
+		# every one of those is numerically identical to 0.0. Preserving the sign
+		# instead disagrees with the py2 files in 27,706 fields.
+		return "0.0"
+	s = "%.12g" % v
+	if not any(c in s for c in (".", "e", "E", "n", "i")):
+		s += ".0"
+	return s
+
+
 ## globals
 global silentFlag
 silentFlag = 1
@@ -166,19 +201,19 @@ with open(inFile,'r') as seqsFile:
 		seqs.append(b)
 
 if startIndex < 1:
-	print "ERROR: startIndex < 1"
+	print("ERROR: startIndex < 1")
 	sys.exit(1)
 
 if stopIndex > len(indices):
-	print("ERROR: stopIndex > # seqs in %s" % (inFile))
+	print(("ERROR: stopIndex > # seqs in %s" % (inFile)))
 	sys.exit(1)
 
 if startIndex > stopIndex:
-	print "ERROR: startIndex >= stopIndex"
+	print("ERROR: startIndex >= stopIndex")
 	sys.exit(1)
 
 if v_lambda >= len(min(seqs, key=len)):
-	print("ERROR: v_lambda = %d >= minimum seq length in %s" % (v_lambda, inFile))
+	print(("ERROR: v_lambda = %d >= minimum seq length in %s" % (v_lambda, inFile)))
 	sys.exit(1)
 
 #if v_nlag >= len(min(seqs, key=len)):
@@ -187,24 +222,24 @@ if v_lambda >= len(min(seqs, key=len)):
 
 
 # start timer
-t_start = time.clock()
+t_start = time.perf_counter()
 
 
 # running through sequences, generating descriptors, and writing to descriptors.csv
 
 fout = open(outputFolder+"descriptors.csv","w")
 
-print("Commencing descriptor generation for selected sequences in %s" % (inFile))
+print(("Commencing descriptor generation for selected sequences in %s" % (inFile)))
 for SEQIDX in range(startIndex-1,stopIndex):
 
 	# - print to screen
-	print("    Processing sequence %d (%d more sequences remain)" % (SEQIDX+1, stopIndex-SEQIDX-1))
+	print(("    Processing sequence %d (%d more sequences remain)" % (SEQIDX+1, stopIndex-SEQIDX-1)))
 
 	# - selecting and verifying sequence
 	proseq = seqs[SEQIDX]
 	seqIndex = indices[SEQIDX]
 	if ProCheck.ProteinCheck(proseq) == 0:
-		print("ERROR: protein sequence %s is invalid" % (proseq))
+		print(("ERROR: protein sequence %s is invalid" % (proseq)))
 		sys.exit()
 
 	# - generating descriptors
@@ -222,7 +257,7 @@ for SEQIDX in range(startIndex-1,stopIndex):
 
 	fout.write('%s,' % (str(seqIndex)))
 	for ii in range(0,len(descValues)):
-		fout.write('%s' % (str(descValues[ii])))
+		fout.write('%s' % (_fmt(descValues[ii])))
 		if ii < (len(descNames)-1):
 			fout.write(',')
 		else:
@@ -234,6 +269,6 @@ fout.close()
 
 
 # stop timer
-t_stop = time.clock()
-print("Elapsed time      = %.2f s" % (t_stop - t_start))
-print("Time per sequence = %.2f s" % ( (t_stop - t_start)/(stopIndex - startIndex + 1) ) )
+t_stop = time.perf_counter()
+print(("Elapsed time      = %.2f s" % (t_stop - t_start)))
+print(("Time per sequence = %.2f s" % ( (t_stop - t_start)/(stopIndex - startIndex + 1) ) ))

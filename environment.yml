@@ -1,0 +1,20 @@
+# Conda environment for the Python 3 port of the descriptor stage.
+#
+#   conda env create -f environment.yml
+#   conda activate amps-py3
+#   cd 2_descriptors && python validate_port.py --n 20
+#
+# Stage 2 (descriptor generation) needs only python + numpy and is fully
+# ported. scikit-learn/scipy/matplotlib are here for stages 3-7, which are
+# still Python 2 and additionally use APIs removed from modern scikit-learn
+# (sklearn.externals.joblib, sklearn.cross_validation, sklearn.grid_search).
+name: amps-py3
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - scikit-learn
+  - pandas
+  - matplotlib
