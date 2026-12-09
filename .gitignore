@@ -130,3 +130,7 @@ aaindex/
 
 # pip artifacts
 *.whl
+
+# experiment intermediates (descriptor tables, assembled data, filter outputs, logs)
+data/_work/
+data/_work_combined/
