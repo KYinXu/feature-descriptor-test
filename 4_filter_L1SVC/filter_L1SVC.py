@@ -50,9 +50,12 @@ from matplotlib.colors import Normalize
 
 from sklearn import svm
 from sklearn import datasets
-from sklearn.externals import joblib
-from sklearn import cross_validation
-from sklearn import grid_search
+# Python 3 port, scikit-learn >= 0.18 API:
+#   sklearn.externals.joblib -> joblib (standalone package)
+#   sklearn.cross_validation -> sklearn.model_selection
+#   sklearn.grid_search      -> sklearn.model_selection
+import joblib
+from sklearn import model_selection
 
 
 ## classes
@@ -69,27 +72,73 @@ class MidpointNormalize(Normalize):		# http://scikit-learn.org/stable/auto_examp
 
 
 
+## python 3 port: py2 file semantics for the trailing-comma idiom
+class _ByteTextFile(object):
+	"""Minimal file wrapper giving Python 2's `open_w(path, 'w')` behaviour.
+
+	These scripts write CSV rows as "field," repeatedly and then drop the final
+	comma with
+
+	    fout.seek(-1, os.SEEK_END)
+	    fout.truncate()
+
+	which Python 3 refuses on a text file ("can't do nonzero end-relative
+	seeks"). In Python 2 a 'w' file was a byte stream, where that seek is legal,
+	so the file is opened in binary mode here and str writes are encoded.
+	Everything else (seek, truncate, flush, close, tell) delegates to the
+	underlying binary file, so the idiom behaves exactly as it did under py2.
+	"""
+
+	def __init__(self, path, mode='w'):
+		self._f = open(path, mode.replace('t', '') + 'b')
+
+	def write(self, s):
+		self._f.write(s.encode('utf-8') if isinstance(s, str) else s)
+
+	def writelines(self, lines):
+		for line in lines:
+			self.write(line)
+
+	def __getattr__(self, name):
+		return getattr(self._f, name)
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		self._f.close()
+		return False
+
+
+def open_w(path, mode='w'):
+	"""open() for writing, with Python 2 byte-stream seek/truncate semantics."""
+	return _ByteTextFile(path, mode)
+
+
 ## methods
 
 # usage
 def _usage():
-	print "USAGE: %s <filename> <svc_tol> <svc_maxIter> <n_CV> <seed> <Cmin> <Cmax> <nC>" % sys.argv[0]
-	print "       <filename>         = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors"
-	print "       <seed>             = random seed for stratification and svc fitting"
-	print "       <alpha_MWU>        = significance threshold for Mann-Whitney U test above which descriptors will be eliminated"
-	print "       <rho_crit>         = critical rho_Spearman above which pairs of descriptors have one parter eliminated"
-	print "       <svc_tol>          = tolerance on svc stopping criterion"
-	print "       <svc_maxIter>      = maximum iterations in fitting svc"
-	print "       <n_CV>             = # rounds of stratified cross-validation to perform"
-	print "       <CVTestFraction>   = fraction of data to place in CV test set"
-	print "       <Cmin>             = minimum value of C to consider expressed as log10(C_min)"
-	print "       <Cmax>             = maximum value of C to consider expressed as log10(C_max)"
-	print "       <nC>               = # C values to consider on a log scale between C_min and C_max"
-	print "       <optFtol>          = tolerance in CV accuracy for optimization of L1-SVC C value"
-	print "       <nDummy>           = # dummy Gaussian distributed descriptors with which to dope descriptor matrix to test for probability of selecting features by chance "
+	print("USAGE: %s <filename> <svc_tol> <svc_maxIter> <n_CV> <seed> <Cmin> <Cmax> <nC>" % sys.argv[0])
+	print("       <filename>         = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors")
+	print("       <seed>             = random seed for stratification and svc fitting")
+	print("       <alpha_MWU>        = significance threshold for Mann-Whitney U test above which descriptors will be eliminated")
+	print("       <rho_crit>         = critical rho_Spearman above which pairs of descriptors have one parter eliminated")
+	print("       <svc_tol>          = tolerance on svc stopping criterion")
+	print("       <svc_maxIter>      = maximum iterations in fitting svc")
+	print("       <n_CV>             = # rounds of stratified cross-validation to perform")
+	print("       <CVTestFraction>   = fraction of data to place in CV test set")
+	print("       <Cmin>             = minimum value of C to consider expressed as log10(C_min)")
+	print("       <Cmax>             = maximum value of C to consider expressed as log10(C_max)")
+	print("       <nC>               = # C values to consider on a log scale between C_min and C_max")
+	print("       <optFtol>          = tolerance in CV accuracy for optimization of L1-SVC C value")
+	print("       <nDummy>           = # dummy Gaussian distributed descriptors with which to dope descriptor matrix to test for probability of selecting features by chance ")
 	
 	
 def objFun(log10_C,svc,crossVal,data_desc,data_resp):
+	# python 3 port: modern scipy.optimize passes x as a 1-element ndarray,
+	# where math.pow() demands a scalar (older scipy handed over a float).
+	log10_C = float(np.ravel(log10_C)[0])
 	
 	C = math.pow(10,log10_C)
 	
@@ -106,7 +155,7 @@ def objFun(log10_C,svc,crossVal,data_desc,data_resp):
 	scores_CV_mean = np.mean(scores_CV)
 	scores_CV_std = np.std(scores_CV)
 	
-	print("        C = %e, CV accuracy = %.3e +/- %.3e" % (C, scores_CV_mean, scores_CV_std))
+	print(("        C = %e, CV accuracy = %.3e +/- %.3e" % (C, scores_CV_mean, scores_CV_std)))
 	
 	return -scores_CV_mean
 
@@ -189,7 +238,7 @@ if ((np.where((data_resp != 1) & (data_resp != -1)))[0]).size != 0:
 
 # filtering
 print("")
-print("Commencing filtering of %d descriptors..." % data_desc.shape[1])
+print(("Commencing filtering of %d descriptors..." % data_desc.shape[1]))
 print("")
 
 
@@ -208,7 +257,7 @@ idx_desc_KEEP = [x for x in range(0,data_desc.shape[1]) if x not in set(idx_desc
 headers_desc = [headers_desc[i] for i in idx_desc_KEEP]
 data_desc = data_desc[:,idx_desc_KEEP]
 
-print("      Eliminated %d zero variance descriptors, %d remain" % (len(idx_desc_KILL), data_desc.shape[1]))
+print(("      Eliminated %d zero variance descriptors, %d remain" % (len(idx_desc_KILL), data_desc.shape[1])))
 print("")
 
 
@@ -258,7 +307,7 @@ headers_desc = [headers_desc[i] for i in idx_desc_KEEP]
 data_desc = data_desc[:,idx_desc_KEEP]
 MannWhitneyPval_array = MannWhitneyPval_array[idx_desc_KEEP]
 
-print("      Eliminated %d descriptors for which Mann-Whitney U null hypothesis cannot be rejected at critical value of %.2e, %d remain" % (len(idx_desc_KILL), alpha_MWU, data_desc.shape[1]))
+print(("      Eliminated %d descriptors for which Mann-Whitney U null hypothesis cannot be rejected at critical value of %.2e, %d remain" % (len(idx_desc_KILL), alpha_MWU, data_desc.shape[1])))
 print("")
 
 
@@ -317,7 +366,7 @@ idx_desc_KEEP = [x for x in range(0,data_desc.shape[1]) if x not in set(idx_desc
 headers_desc = [headers_desc[i] for i in idx_desc_KEEP]
 data_desc = data_desc[:,idx_desc_KEEP]
 
-print("      Eliminated %d descriptors for which Spearman rho >= %.2e, %d remain" % (len(idx_desc_KILL), rho_crit, data_desc.shape[1]))
+print(("      Eliminated %d descriptors for which Spearman rho >= %.2e, %d remain" % (len(idx_desc_KILL), rho_crit, data_desc.shape[1])))
 print("")
 
 
@@ -335,7 +384,7 @@ Z_stds = np.std(data_desc, axis=0)
 data_desc = data_desc - np.matlib.repmat(Z_means, data_desc.shape[0], 1)
 data_desc = np.divide(data_desc, np.matlib.repmat(Z_stds, data_desc.shape[0], 1))
 
-print("      Z-scored %d descriptors" % (data_desc.shape[1]))
+print(("      Z-scored %d descriptors" % (data_desc.shape[1])))
 print("")
 
 
@@ -344,7 +393,7 @@ outfile = infile[0:-4] + "_FILTERandZ__filterOnly.csv"
 
 if len(headers_desc) > 0:
 
-	with open(outfile,'w') as fout:
+	with open_w(outfile, 'w') as fout:
 	
 		fout.write(headers_file + ",")
 		fout.write(headers_index + ",")
@@ -366,7 +415,7 @@ if len(headers_desc) > 0:
 			fout.write("\n")
 
 # -- Z-scoring info to apply to new data
-with open("Z_score_mean_std__filterOnly.csv",'w') as fout:
+with open_w("Z_score_mean_std__filterOnly.csv", 'w') as fout:
 	
 	if len(headers_desc) > 0:
 	
@@ -389,7 +438,7 @@ with open("Z_score_mean_std__filterOnly.csv",'w') as fout:
 		fout.write("\n")	
 
 # -- printing
-print("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__filterOnly.csv","Z_score_mean_std__filterOnly.csv"))
+print(("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__filterOnly.csv","Z_score_mean_std__filterOnly.csv")))
 print("")
 
 
@@ -418,18 +467,18 @@ print("  (5) Performing grid search for near-optimal C value for L1-SVC...")
 #			http://en.wikipedia.org/wiki/Support_vector_machine
 #			http://en.wikipedia.org/wiki/Hinge_loss
 #
-svc = svm.LinearSVC(C=100.0, loss='squared_hinge', penalty='l1', dual=False, tol=svc_tol, max_iter=svc_maxIter, random_state=seed)
+svc = svm.LinearSVC(C=100.0, loss='squared_hinge', penalty='l1', dual=False, tol=svc_tol, max_iter=int(svc_maxIter), random_state=seed)
 
 
 # - defining CV subsets
-crossVal = cross_validation.StratifiedShuffleSplit(data_resp, n_iter=n_CV, test_size=CVTestFraction, random_state=seed)
+crossVal = list(model_selection.StratifiedShuffleSplit(n_splits=n_CV, test_size=CVTestFraction, random_state=seed).split(np.zeros(len(data_resp)), data_resp))
 
 
 # - defining C range over which to search
 Cempty = svm.l1_min_c(data_desc, data_resp, loss='squared_hinge')
 
 if Cmax < Cempty:
-	print("      ERROR: Maximum C value Cmax = %e is smaller than largest C value for which model is not empty Cempty = %e; aborting." % (Cmax, Cempty))
+	print(("      ERROR: Maximum C value Cmax = %e is smaller than largest C value for which model is not empty Cempty = %e; aborting." % (Cmax, Cempty)))
 	sys.exit()
 #if Cmin < Cempty:
 #	print("      WARNING: Maximum C value Cmin = %f is smaller than largest C value for which model is not empty Cempty = %e" % (Cmin, Cempty))
@@ -442,7 +491,7 @@ fitMode = "manual"
 if fitMode == "auto":	# automatic (cannot get number of non-zero (nnz) w elements nor training subset accuracy)
 
 	params = {'C':C_array}
-	clf = grid_search.GridSearchCV(estimator=svc, cv=crossVal, param_grid=params)
+	clf = model_selection.GridSearchCV(estimator=svc, cv=crossVal, param_grid=params)
 	clf.fit(data_desc, data_resp)        
 	
 	C_gsOpt = clf.best_estimator_.C
@@ -456,14 +505,17 @@ if fitMode == "auto":	# automatic (cannot get number of non-zero (nnz) w element
 	coords_param =list()
 	scores_CV_mean = list()
 	scores_CV_std = list()
-	for gridPoint in clf.grid_scores_:
-		gridPointParams = gridPoint[0]
+	cvres = clf.cv_results_
+	nSplits = clf.n_splits_
+	for ii in range(len(cvres['params'])):
+		gridPointParams = cvres['params'][ii]
 		gridPointParamsVals = list()
 		for p in gridPointParams:
 			gridPointParamsVals.append(gridPointParams[p])
 		coords_param.append(gridPointParamsVals)
-		scores_CV_mean.append(np.mean(gridPoint[2]))
-		scores_CV_std.append(np.std(gridPoint[2]))
+		foldScores = [cvres['split%d_test_score' % jj][ii] for jj in range(nSplits)]
+		scores_CV_mean.append(np.mean(foldScores))
+		scores_CV_std.append(np.std(foldScores))
 
 	coords_param = np.array(coords_param)
 	scores_CV_mean = np.array(scores_CV_mean)
@@ -513,7 +565,7 @@ elif fitMode == "manual":
 		nnz_mean.append(np.mean(nnz))
 		nnz_std.append(np.std(nnz))
 		
-		print("       C = %.2e, training subset accuracy = %.2e +/- %.2e, CV subset accuracy = %.2e +/- %.2e" % (C_val, scores_mean[-1], scores_std[-1], scores_CV_mean[-1], scores_CV_std[-1]))
+		print(("       C = %.2e, training subset accuracy = %.2e +/- %.2e, CV subset accuracy = %.2e +/- %.2e" % (C_val, scores_mean[-1], scores_std[-1], scores_CV_mean[-1], scores_CV_std[-1])))
 	
 	C_gsOpt = C_array[np.argmax(scores_CV_mean)]
 	
@@ -561,7 +613,7 @@ elif fitMode == "manual":
 	
 		
 	# -- printing
-	with open("CValGridSearch.csv",'w') as fout:
+	with open_w("CValGridSearch.csv", 'w') as fout:
 
 		fout.write("C_array" + ",")
 		fout.write("nnz_mean" + ",")
@@ -584,7 +636,7 @@ elif fitMode == "manual":
 			fout.truncate()	
 			fout.write("\n")
 
-	print("     \-> Writing metrics to %s" % ("CValGridSearch.csv"))
+	print(("     \-> Writing metrics to %s" % ("CValGridSearch.csv")))
 	
 	
 else:
@@ -592,8 +644,8 @@ else:
 	print("ERROR: fitMode unrecognized; aborting")
 	sys.exit()
 
-print("      Best C value identified by grid search C_gsOpt = %e" % (C_gsOpt))
-print("      Printing plot %s to file" % ("CValGridSearch.png"))
+print(("      Best C value identified by grid search C_gsOpt = %e" % (C_gsOpt)))
+print(("      Printing plot %s to file" % ("CValGridSearch.png")))
 print("")
 
 
@@ -603,23 +655,23 @@ print("")
 
 
 # (6) Optimizing L1-SVC C value initializing from best grid search result
-print("  (6) Optimizing L1-SVC C value initializing from best grid search result C = %e..." % (C_gsOpt))
+print(("  (6) Optimizing L1-SVC C value initializing from best grid search result C = %e..." % (C_gsOpt)))
 
 svc.set_params(C=C_gsOpt)
 
-print("       Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol)) 
+print(("       Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol))) 
 
 optResult = scipy.optimize.minimize(objFun, math.log(C_gsOpt,10), args=(svc,crossVal,data_desc,data_resp), method='Powell', options={'ftol': optFtol, 'disp': False})
 if optResult.success == False:
-	print optResult
+	print(optResult)
 	print("ERROR: Optimization of L1-SVC C value failed; aborting.")
 	sys.exit()
 
 print("       Optimization complete")
 
-C_opt = math.pow(10,optResult.x)
+C_opt = math.pow(10,float(np.ravel(optResult.x)[0]))
 
-print("      Numerical optimization identified C_opt = %e " % (C_opt))
+print(("      Numerical optimization identified C_opt = %e " % (C_opt)))
 print("")
 
 
@@ -630,14 +682,14 @@ print("")
 
 # (7) Performing L1-SVC feature selection at optimal C
 #	  Ref:	J. Bi, K. Bennett, M. Embrechts, C. Breneman, and M. Song J. Mach. Learn. Res. 3 1229 (2003)
-print("  (7) Performing %d cross validation folds of L1-SVC feature selection at optimal C = %e..." % (n_CV, C_opt))
+print(("  (7) Performing %d cross validation folds of L1-SVC feature selection at optimal C = %e..." % (n_CV, C_opt)))
 print("")
 
 # - performing n_CV folds of cross validation with optimal C
 svc.set_params(C=C_opt)
 
 seed2 = np.random.randint(0, 4294967295)
-crossVal = cross_validation.StratifiedShuffleSplit(data_resp, n_iter=n_CV, test_size=CVTestFraction, random_state=seed2)
+crossVal = list(model_selection.StratifiedShuffleSplit(n_splits=n_CV, test_size=CVTestFraction, random_state=seed2).split(np.zeros(len(data_resp)), data_resp))
 
 scores = list()
 scores_CV = list()
@@ -659,9 +711,9 @@ nnz_mean = np.mean(nnz)
 nnz_std = np.std(nnz)
 
 print("      Averaging over folds:") 
-print("       training accuracy = %.2e +/- %.2e" % (scores_mean, scores_std))
-print("       CV accuracy       = %.2e +/- %.2e" % (scores_CV_mean, scores_CV_std))
-print("       # active features = %.1f +/- %.1f" % (nnz_mean, nnz_std))
+print(("       training accuracy = %.2e +/- %.2e" % (scores_mean, scores_std)))
+print(("       CV accuracy       = %.2e +/- %.2e" % (scores_CV_mean, scores_CV_std)))
+print(("       # active features = %.1f +/- %.1f" % (nnz_mean, nnz_std)))
 print("")
 
 # - union, intersection, and sign flippers
@@ -689,7 +741,8 @@ for idx in activeFeatures_union:
 	for ii in range(0,len(activeFeatures)):
 		loc = np.where(activeFeatures[ii] == idx)[0]
 		if len(loc) > 0:
-			wt = float( activeFeatureWeights[ii][loc] )
+			# python 3 port: numpy no longer converts a size-1 1-D array to a scalar
+			wt = float( activeFeatureWeights[ii][loc][0] )
 			idx_wts.append(wt)
 	activeFeatures_union_weights.append(idx_wts)
 activeFeatures_union_flippers = []
@@ -715,17 +768,17 @@ for ii in range(0,len(activeFeatures)):
 #print activeFeatures_intersect
 
 # -- printing results
-print("      Size of union of active features        = %d" % (len(activeFeatures_union))) 
-print("      Size of intersection of active features = %d" % (len(activeFeatures_intersect)))
+print(("      Size of union of active features        = %d" % (len(activeFeatures_union)))) 
+print(("      Size of intersection of active features = %d" % (len(activeFeatures_intersect))))
 print("")
-print("      \-> Number of weight sign flipping active features = %d" % (len(activeFeatures_union_flippers)))
+print(("      \-> Number of weight sign flipping active features = %d" % (len(activeFeatures_union_flippers))))
 print("")
 
 # - eliminating sign flippers from union and intersection
 activeFeatures_union_noflip = [x for x in activeFeatures_union if x not in activeFeatures_union_flippers]
 activeFeatures_intersect_noflip = [x for x in activeFeatures_intersect if x not in activeFeatures_union_flippers]
-print("      Size of union of non-flipping active features        = %d" % (len(activeFeatures_union_noflip))) 
-print("      Size of intersection of non-flipping active features = %d" % (len(activeFeatures_intersect_noflip)))
+print(("      Size of union of non-flipping active features        = %d" % (len(activeFeatures_union_noflip)))) 
+print(("      Size of intersection of non-flipping active features = %d" % (len(activeFeatures_intersect_noflip))))
 print("")
 
 # - doping descriptors with normally distributed random variables to empirically determine number of times expect to extract a variable whose correlation with the response is purely by chance
@@ -755,7 +808,7 @@ for ii in range(0,nDummy):
 
 dummy_count_threshold = np.amax(dummy_counts)
 
-print("      \-> Maximum number of times any of %d Gaussian random variable was selected within the %d CV folds = %d" % (nDummy, n_CV, dummy_count_threshold))
+print(("      \-> Maximum number of times any of %d Gaussian random variable was selected within the %d CV folds = %d" % (nDummy, n_CV, dummy_count_threshold)))
 print("")
 
 # -- identifying descriptors in activeFeatures_union that appear in more folds than dummy_count_threshold and do not weight flip
@@ -764,7 +817,7 @@ for ii in range(0,len(activeFeatures_union)):
 	if ( ( len( np.where(activeFeatures_union_flippers == activeFeatures_union[ii])[0] ) == 0 ) & ( activeFeatures_union_counts[ii] > dummy_count_threshold ) ):
 		activeFeatures_union_noflip_dummythresh.append(activeFeatures_union[ii])
 
-print("      Size of union of dummy-thresholded non-flipping active features = %d" % (len(activeFeatures_union_noflip_dummythresh))) 
+print(("      Size of union of dummy-thresholded non-flipping active features = %d" % (len(activeFeatures_union_noflip_dummythresh)))) 
 print("")
 
 
@@ -792,7 +845,7 @@ outfile = infile[0:-4] + "_FILTERandZ__union_noflip.csv"
 
 if len(headers_desc__union_noflip) > 0:
 
-	with open(outfile,'w') as fout:
+	with open_w(outfile, 'w') as fout:
 	
 		fout.write(headers_file + ",")
 		fout.write(headers_index + ",")
@@ -814,7 +867,7 @@ if len(headers_desc__union_noflip) > 0:
 			fout.write("\n")
 
 # -- Z-scoring info to apply to new data
-with open("Z_score_mean_std__union_noflip.csv",'w') as fout:
+with open_w("Z_score_mean_std__union_noflip.csv", 'w') as fout:
 	
 	if len(headers_desc__union_noflip) > 0:
 	
@@ -837,7 +890,7 @@ with open("Z_score_mean_std__union_noflip.csv",'w') as fout:
 		fout.write("\n")	
 
 # -- printing
-print("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__union_noflip.csv","Z_score_mean_std__union_noflip.csv"))
+print(("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__union_noflip.csv","Z_score_mean_std__union_noflip.csv")))
 
 
 # - dummy-thresholded non-flipping union
@@ -856,7 +909,7 @@ outfile = infile[0:-4] + "_FILTERandZ__union_noflip_dummythresh.csv"
 
 if len(headers_desc__union_noflip_dummythresh) > 0:
 
-	with open(outfile,'w') as fout:
+	with open_w(outfile, 'w') as fout:
 	
 		fout.write(headers_file + ",")
 		fout.write(headers_index + ",")
@@ -878,7 +931,7 @@ if len(headers_desc__union_noflip_dummythresh) > 0:
 			fout.write("\n")
 
 # -- Z-scoring info to apply to new data
-with open("Z_score_mean_std__union_noflip_dummythresh.csv",'w') as fout:
+with open_w("Z_score_mean_std__union_noflip_dummythresh.csv", 'w') as fout:
 	
 	if len(headers_desc__union_noflip_dummythresh) > 0:
 	
@@ -901,7 +954,7 @@ with open("Z_score_mean_std__union_noflip_dummythresh.csv",'w') as fout:
 		fout.write("\n")	
 
 # -- printing
-print("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__union_noflip_dummythresh.csv","Z_score_mean_std__union_noflip_dummythresh.csv"))
+print(("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__union_noflip_dummythresh.csv","Z_score_mean_std__union_noflip_dummythresh.csv")))
 
 
 # - non-flipping intersect
@@ -920,7 +973,7 @@ outfile = infile[0:-4] + "_FILTERandZ__intersect_noflip.csv"
 
 if len(headers_desc__intersect_noflip) > 0:
 
-	with open(outfile,'w') as fout:
+	with open_w(outfile, 'w') as fout:
 	
 		fout.write(headers_file + ",")
 		fout.write(headers_index + ",")
@@ -942,7 +995,7 @@ if len(headers_desc__intersect_noflip) > 0:
 			fout.write("\n")
 
 # -- Z-scoring info to apply to new data
-with open("Z_score_mean_std__intersect_noflip.csv",'w') as fout:
+with open_w("Z_score_mean_std__intersect_noflip.csv", 'w') as fout:
 	
 	if len(headers_desc__intersect_noflip) > 0:
 	
@@ -965,7 +1018,7 @@ with open("Z_score_mean_std__intersect_noflip.csv",'w') as fout:
 		fout.write("\n")	
 
 # -- printing
-print("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__intersect_noflip.csv","Z_score_mean_std__intersect_noflip.csv"))
+print(("      Wrote [%s, %s]" % (infile[0:-4] + "_FILTERandZ__intersect_noflip.csv","Z_score_mean_std__intersect_noflip.csv")))
 
 
 

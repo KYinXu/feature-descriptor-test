@@ -1,13 +1,19 @@
-# PYTHON 3 / CONDA (stage 2 -- descriptor generation)
+# PYTHON 3 / CONDA
 
-Stage 2 is ported to Python 3; no Python 2 and no system-wide propy install is
-needed for it. Stages 3-7 and the generators in 101_/102_ are still Python 2.
+Stages 2 through 7 are ported to Python 3; no Python 2 and no system-wide propy
+install is needed. The sequence generators in 101_exhaustive and 102_MC, and the
+MATLAB in 1001_pareto, are not yet ported.
 
   conda env create -f environment.yml
   conda activate amps-py3
 
-  cd 2_descriptors
-  python validate_port.py --n 20        # regression test vs the committed py2 tables
+  cd 2_descriptors && python validate_port.py --n 20   # descriptors (seconds)
+  cd .. && python validate_pipeline.py                 # stages 3-6a (minutes)
+
+Both scripts regenerate output with the current code and compare it against the
+artefacts committed from the original Python 2 run. All checks pass.
+
+# -- Stage 2 (descriptor generation)
 
 What the port consists of:
 
@@ -64,6 +70,89 @@ The 12 descriptors of the published model, as emitted by descripGen_12.py:
   netCharge, FC, LW, DP, NK, AE, pcMK, _SolventAccessibilityD1025,
   tau2_GRAR740104, tau4_GRAR740104, QSO50_GRAR740104, QSO29_GRAR740104
 
+# -- Stages 3-7
+
+Verification against the committed py2 artefacts (validate_pipeline.py):
+
+  3_split        data_ALL.csv / data_TRAIN.csv / data_TEST.csv  byte-identical
+  4_filter_L1SVC intersect_noflip               12 descriptors, same names/order
+                 union_noflip_dummythresh       12 descriptors, same names/order
+                 filterOnly                     1329 descriptors, same names/order
+  5_filterApply  data_TEST_appliedFILTERandZ    max |delta| 5e-12
+  6a_linearSVC   C_opt                          1.267285e-02 (py2: 1.2672853e-02)
+                 training_weights.csv           agree to 12 significant digits
+                 sorted_test_instances.csv      0/86 class disagreements,
+                                                distToMargin max |delta| 1e-11
+                 threshold_metrics.csv          accuracy 0.941860, MCC 0.885880
+                 AUROC                          0.981
+  7_predict      descriptors_PREDICTIONS.csv    0/286 class disagreements
+
+Two outputs do not reproduce exactly, neither of them a port defect:
+
+- P(-1) / P(+1) in sorted_test_instances.csv differ by up to 1e-2.
+  SVC(probability=True) fits Platt scaling with libsvm's own internal 5-fold
+  cross-validation, whose fold assignment is not reproducible across the libsvm
+  revisions bundled with scikit-learn 0.19 and 1.x. The decision function is
+  unaffected (1e-11), so every predicted class and every threshold metric
+  matches.
+
+- union_noflip selects 367 descriptors where the py2 run selected 372. That
+  variant keeps anything selected in at least 1 of 15 CV folds, so it tracks the
+  exact liblinear L1 solution at large C, which differs slightly between
+  liblinear versions (visible in CValGridSearch.csv from C ~ 0.05 upwards:
+  nnz_mean 91.0 vs 90.87). intersect_noflip -- the published model -- requires
+  selection in ALL 15 folds and is stable: the same 12 descriptors.
+
+Changes required beyond 2to3:
+
+- subsetSplit.py: py2 random.shuffle() semantics (py2shuffle). Python 3's
+  shuffle() draws indices with _randbelow() instead of int(random()*(i+1)),
+  consuming the Mersenne Twister stream differently, so the same seed gave a
+  DIFFERENT train/test partition. Restoring py2's index arithmetic reproduces
+  the published split byte-for-byte. The generator itself is identical across
+  py2/py3 for an integer seed.
+
+- All stages: open_w() / _ByteTextFile. The scripts build CSV rows as "field,"
+  and then drop the final comma with seek(-1, os.SEEK_END) + truncate(), which
+  py3 forbids on text files. Opening in binary mode restores py2's byte-stream
+  behaviour, so the ~40 call sites are untouched.
+
+- scikit-learn >= 0.18 API: sklearn.externals.joblib -> joblib,
+  sklearn.cross_validation / sklearn.grid_search -> sklearn.model_selection,
+  clf.grid_scores_ -> clf.cv_results_, max_iter coerced to int.
+  StratifiedShuffleSplit now takes n_splits and needs .split(X, y); the splits
+  are materialised once into a list so the `for idx_train, idx_validate in
+  crossVal` loops are unchanged. The folds are IDENTICAL to the old
+  cross_validation implementation for the same random_state -- stage 4's CV
+  accuracies match the py2 run to 15 significant digits.
+
+- scipy: optimize.minimize passes x as a 1-element ndarray where it used to
+  pass a float, so objFun() and C_opt coerce with float(np.ravel(x)[0]).
+
+- numpy 2: np.trapz -> np.trapezoid (aliased); float() no longer accepts a
+  size-1 1-D array (filter_L1SVC.py:745).
+
+- linearSVC.py: nPoints/2 was py2 floor division and is used as a linspace
+  sample count, so it becomes nPoints//2. This is the one place in stages 3-7
+  where integer division mattered; every other division in these scripts
+  already had an explicit float() around it.
+
+- predictSVC.py: load_svc(). The committed svc.pkl was written by
+  scikit-learn 0.19 via sklearn.externals.joblib and references modules that no
+  longer exist (sklearn.svm.classes), with fitted attributes since renamed
+  (n_support_ -> _n_support, probA_/probB_ -> _probA/_probB). load_svc()
+  aliases the old module paths and maps the attributes, then validates: the
+  reconstructed classifier reproduces the committed distances-from-margin to
+  5e-12 and disagrees on none of the 286 predicted classes. A classifier
+  trained by the ported linearSVC.py loads through the same call with no
+  aliasing.
+
+Note that numeric text output from stages 3-7 now carries full double precision
+(Python 3's repr) rather than py2's 12 significant digits, so these files are
+numerically equal to the committed ones but not byte-identical. The descriptor
+generators in stage 2 deliberately keep the py2 formatting (see _fmt above).
+
+
 #---
 
 # PRE-REQ: propy
@@ -77,7 +166,6 @@ The 12 descriptors of the published model, as emitted by descripGen_12.py:
 tar -zxf propy-1.0.tar.gz
 
 cd propy-1.0
-
 
 
 -> Manually repair ./propy-1.0/src/propy/CTD.py
@@ -101,7 +189,6 @@ should read
 _Polarity={'1':'LIFWCMVY','2':'PATGS','3':'HQRKNED'}
 
 The source of this error appears to be an error in mistakenly transcribing Groups 2 & 3 from _Polarizability.
-
 
 
 python setup.py install
@@ -287,15 +374,6 @@ svcPkl='svc.pkl'
 python predictSVC.py $descFile $ZFile $svcPkl
 
 
-
-
-
-
-
-
-
-
-
 #---
 
 # 101_exhaustive
@@ -347,7 +425,6 @@ rm seqGen_TMP.txt
 rm seqGen_TMP_thin.txt
 
 
-
 # - 2_MC_runs_20to25
 
 cd ./2_MC_runs_20to25
@@ -367,10 +444,6 @@ rm seqGen_TMP.txt
 rm seqGen_TMP_thin.txt
 
 
-
-
-
-
 #---
 
 # 1001_Pareto
@@ -384,7 +457,6 @@ rm seqGen_TMP_thin.txt
 # will also reveal sequences "discovered" that are AMPs in the database
 
 
-
 # 10to14
 
 cd ./1_10to14
@@ -394,8 +466,6 @@ cd ./1_10to14
 cat ../../101_exhaustive/1_exhaustive_10to14/seqGen_1mut_10to14.txt ../../102_MC/1_MC_runs_10to14/seqGen.txt > seqGen_TMP.txt
 awk 'BEGIN {ii=0} { if (NR == 1) { print $0 } else { if ($1 ~ /[[:digit:]]/) { printf("%9d %12.2f %12.5e %s\n",ii,$2,$3,$4); ii=ii+1 } } }' seqGen_TMP.txt > seqGen.txt
 rm seqGen_TMP.txt
-
-
 
 
 # - computing AMP homology
@@ -478,8 +548,6 @@ done
 awk 'BEGIN{ii=1; printf("%9s %8s %s %s\n","index","fracHel","seq","secStruct")} {b = "PSIPRED:"; if ($1 == b) {getline x; split(x,x_split," "); seq = x_split[3]; nRes = length(seq); getline y; split(y,y_split," "); ss = y_split[3]; countH = split(ss,ss_split,"H"); countH = countH - 1; fracHel = countH/nRes; printf("%9d %8.3f %s %s\n",ii,fracHel,seq,ss); ii=ii+1;}}' seqGen.proteus > seqGen_fracHel.txt
 
 
-
-
 # - pareto
 
 cd ../3_pareto
@@ -497,8 +565,6 @@ cp ../2_fracHel/seqGen_fracHel.txt ./
 #--> of which exhaustive candidates = 10359
 #---> seqs_AMP index 2-43 considered => total of 543 residues x 19 point mutations + 42 AMPs = 10359 seqs 
 #--> of which MC candidates = 178453 - 10359 = 168094
-
-
 
 
 # - pareto_descriptorMask (can be used to eliminate seqs with descriptors outside range used in training)
@@ -534,17 +600,6 @@ cp ../../../paretofront.mexmaci64 ./
 >> paretoRunnerMask(maskMargin)
 
 
-
-
-
-
-
-
-
-
-
-
-
 # 20to25
 
 cd ./1_20to25
@@ -554,8 +609,6 @@ cd ./1_20to25
 cat ../../101_exhaustive/2_exhaustive_20to25/seqGen_1mut_20to25.txt ../../102_MC/2_MC_runs_20to25/seqGen.txt > seqGen_TMP.txt
 awk 'BEGIN {ii=0} { if (NR == 1) { print $0 } else { if ($1 ~ /[[:digit:]]/) { printf("%9d %12.2f %12.5e %s\n",ii,$2,$3,$4); ii=ii+1 } } }' seqGen_TMP.txt > seqGen.txt
 rm seqGen_TMP.txt
-
-
 
 
 # - computing AMP homology
@@ -638,8 +691,6 @@ done
 awk 'BEGIN{ii=1; printf("%9s %8s %s %s\n","index","fracHel","seq","secStruct")} {b = "PSIPRED:"; if ($1 == b) {getline x; split(x,x_split," "); seq = x_split[3]; nRes = length(seq); getline y; split(y,y_split," "); ss = y_split[3]; countH = split(ss,ss_split,"H"); countH = countH - 1; fracHel = countH/nRes; printf("%9d %8.3f %s %s\n",ii,fracHel,seq,ss); ii=ii+1;}}' seqGen.proteus > seqGen_fracHel.txt
 
 
-
-
 # - pareto
 
 cd ../3_pareto
@@ -657,7 +708,6 @@ cp ../2_fracHel/seqGen_fracHel.txt ./
 #--> of which exhaustive candidates = 10359
 #---> seqs_AMP index 82-157 considered => total of 1741 residues x 19 point mutations + 76 AMPs = 33155 seqs
 #--> of which MC candidates = 242110 - 33155 = 208955
-
 
 
 # - pareto_descriptorMask (can be used to eliminate seqs with descriptors outside range used in training)
@@ -693,7 +743,6 @@ cp ../../../paretofront.mexmaci64 ./
 >> paretoRunnerMask(maskMargin)
 
 
-
 #---
 
 # 10001_dtm_Phit_homol_fracHel
@@ -703,10 +752,5 @@ cp ../../../paretofront.mexmaci64 ./
 # edit and run script
 
 ./dtm_Phit_homol_helicity.bash
-
-
-
-
-
 
 

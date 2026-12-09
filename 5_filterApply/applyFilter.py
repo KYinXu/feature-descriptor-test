@@ -24,13 +24,56 @@ import numpy as np
 import numpy.matlib
 
 
+## python 3 port: py2 file semantics for the trailing-comma idiom
+class _ByteTextFile(object):
+	"""Minimal file wrapper giving Python 2's `open_w(path, 'w')` behaviour.
+
+	These scripts write CSV rows as "field," repeatedly and then drop the final
+	comma with
+
+	    fout.seek(-1, os.SEEK_END)
+	    fout.truncate()
+
+	which Python 3 refuses on a text file ("can't do nonzero end-relative
+	seeks"). In Python 2 a 'w' file was a byte stream, where that seek is legal,
+	so the file is opened in binary mode here and str writes are encoded.
+	Everything else (seek, truncate, flush, close, tell) delegates to the
+	underlying binary file, so the idiom behaves exactly as it did under py2.
+	"""
+
+	def __init__(self, path, mode='w'):
+		self._f = open(path, mode.replace('t', '') + 'b')
+
+	def write(self, s):
+		self._f.write(s.encode('utf-8') if isinstance(s, str) else s)
+
+	def writelines(self, lines):
+		for line in lines:
+			self.write(line)
+
+	def __getattr__(self, name):
+		return getattr(self._f, name)
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		self._f.close()
+		return False
+
+
+def open_w(path, mode='w'):
+	"""open() for writing, with Python 2 byte-stream seek/truncate semantics."""
+	return _ByteTextFile(path, mode)
+
+
 ## methods
 
 # usage
 def _usage():
-	print "USAGE: %s <filename> <ZscoreFile>" % sys.argv[0]
-	print "       <filename> 	= csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors"
-	print "       <ZscoreFile> 	= csv format: row 1 = descriptor names, row 2 = Z score means, row 3 = Z score stds"
+	print("USAGE: %s <filename> <ZscoreFile>" % sys.argv[0])
+	print("       <filename> 	= csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors")
+	print("       <ZscoreFile> 	= csv format: row 1 = descriptor names, row 2 = Z score means, row 3 = Z score stds")
 
 
 
@@ -93,7 +136,7 @@ for ii in range(0,len(descriptors)):
 	try:
 		idx = headers_desc.index(descriptors[ii])
 	except ValueError:
-		print("ERROR: Descriptor %s specified in %s was not found among descriptors in %s; aborting." % (descriptors[ii], infileZ, infile))
+		print(("ERROR: Descriptor %s specified in %s was not found among descriptors in %s; aborting." % (descriptors[ii], infileZ, infile)))
 		sys.exit(-1)
 	mask.append(idx)
 	
@@ -115,7 +158,7 @@ data_desc = np.divide(data_desc, np.matlib.repmat(Z_stds, data_desc.shape[0], 1)
 # writing
 outfile = infile[0:-4] + "_appliedFILTERandZ.csv"
 
-with open(outfile,'w') as fout:
+with open_w(outfile, 'w') as fout:
 	
 	fout.write(headers_file + ",")
 	fout.write(headers_index + ",")

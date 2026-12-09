@@ -47,9 +47,12 @@ from matplotlib.colors import Normalize
 
 from sklearn import svm
 from sklearn import datasets
-from sklearn.externals import joblib
-from sklearn import cross_validation
-from sklearn import grid_search
+# Python 3 port, scikit-learn >= 0.18 API:
+#   sklearn.externals.joblib -> joblib (standalone package)
+#   sklearn.cross_validation -> sklearn.model_selection
+#   sklearn.grid_search      -> sklearn.model_selection
+import joblib
+from sklearn import model_selection
 from sklearn import metrics
 
 
@@ -67,25 +70,75 @@ class MidpointNormalize(Normalize):		# http://scikit-learn.org/stable/auto_examp
 
 
 
+# python 3 / numpy 2 port: np.trapz was renamed np.trapezoid in numpy 2.0
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
+
+
+## python 3 port: py2 file semantics for the trailing-comma idiom
+class _ByteTextFile(object):
+	"""Minimal file wrapper giving Python 2's `open_w(path, 'w')` behaviour.
+
+	These scripts write CSV rows as "field," repeatedly and then drop the final
+	comma with
+
+	    fout.seek(-1, os.SEEK_END)
+	    fout.truncate()
+
+	which Python 3 refuses on a text file ("can't do nonzero end-relative
+	seeks"). In Python 2 a 'w' file was a byte stream, where that seek is legal,
+	so the file is opened in binary mode here and str writes are encoded.
+	Everything else (seek, truncate, flush, close, tell) delegates to the
+	underlying binary file, so the idiom behaves exactly as it did under py2.
+	"""
+
+	def __init__(self, path, mode='w'):
+		self._f = open(path, mode.replace('t', '') + 'b')
+
+	def write(self, s):
+		self._f.write(s.encode('utf-8') if isinstance(s, str) else s)
+
+	def writelines(self, lines):
+		for line in lines:
+			self.write(line)
+
+	def __getattr__(self, name):
+		return getattr(self._f, name)
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		self._f.close()
+		return False
+
+
+def open_w(path, mode='w'):
+	"""open() for writing, with Python 2 byte-stream seek/truncate semantics."""
+	return _ByteTextFile(path, mode)
+
+
 ## methods
 
 # usage
 def _usage():
-	print "USAGE: %s <trainingData> <testData> <seed> <svc_tol> <svc_maxIter> <n_CV> <CVTestFraction> <Cmin> <Cmax> <nC> <optFtol>" % sys.argv[0]
-	print "       <trainingData>     = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors"
-	print "       <testData>         = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors"
-	print "       <seed>             = random seed for stratification and svc fitting"
-	print "       <svc_tol>          = tolerance on svc stopping criterion"
-	print "       <svc_maxIter>      = maximum iterations in fitting svc"
-	print "       <n_CV>             = # rounds of stratified cross-validation to perform"
-	print "       <CVTestFraction>   = fraction of data to place in CV test set"
-	print "       <Cmin>             = minimum value of C to consider expressed as log10(Cmin)"
-	print "       <Cmax>             = maximum value of C to consider expressed as log10(Cmax)"
-	print "       <nC>               = # C values to consider on a log scale between Cmin and Cmax"
-	print "       <optFtol>          = tolerance in CV accuracy for optimization of L1-SVC C value"
+	print("USAGE: %s <trainingData> <testData> <seed> <svc_tol> <svc_maxIter> <n_CV> <CVTestFraction> <Cmin> <Cmax> <nC> <optFtol>" % sys.argv[0])
+	print("       <trainingData>     = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors")
+	print("       <testData>         = csv format: headerline; col 1 = descriptor_filename, col 2 = index, col 3 = response variable, col 4+ = descriptors")
+	print("       <seed>             = random seed for stratification and svc fitting")
+	print("       <svc_tol>          = tolerance on svc stopping criterion")
+	print("       <svc_maxIter>      = maximum iterations in fitting svc")
+	print("       <n_CV>             = # rounds of stratified cross-validation to perform")
+	print("       <CVTestFraction>   = fraction of data to place in CV test set")
+	print("       <Cmin>             = minimum value of C to consider expressed as log10(Cmin)")
+	print("       <Cmax>             = maximum value of C to consider expressed as log10(Cmax)")
+	print("       <nC>               = # C values to consider on a log scale between Cmin and Cmax")
+	print("       <optFtol>          = tolerance in CV accuracy for optimization of L1-SVC C value")
 	
 	
 def objFun(log10_C,svc,crossVal,data_desc,data_resp):
+	# python 3 port: modern scipy.optimize passes x as a 1-element ndarray,
+	# where math.pow() demands a scalar (older scipy handed over a float).
+	log10_C = float(np.ravel(log10_C)[0])
 	
 	C = math.pow(10,log10_C)
 	
@@ -102,7 +155,7 @@ def objFun(log10_C,svc,crossVal,data_desc,data_resp):
 	scores_CV_mean = np.mean(scores_CV)
 	scores_CV_std = np.std(scores_CV)
 	
-	print("      C = %e, CV accuracy = %.3e +/- %.3e" % (C, scores_CV_mean, scores_CV_std))
+	print(("      C = %e, CV accuracy = %.3e +/- %.3e" % (C, scores_CV_mean, scores_CV_std)))
 	
 	return -scores_CV_mean
 
@@ -239,9 +292,9 @@ if (len(headers_desc_TRAIN) != len(headers_desc_TEST)):
 
 for ii in range(0,len(headers_desc_TRAIN)):
 	if (headers_desc_TRAIN[ii] != headers_desc_TEST[ii]):
-		print("ERROR: name of descriptor %d differs between training and test data" % (ii+1))
-		print("       training: %s" % (headers_desc_TRAIN[ii]))
-		print("       test:     %s" % (headers_desc_TEST[ii]))
+		print(("ERROR: name of descriptor %d differs between training and test data" % (ii+1)))
+		print(("       training: %s" % (headers_desc_TRAIN[ii])))
+		print(("       test:     %s" % (headers_desc_TEST[ii])))
 		sys.exit(-1)
 headers_desc = headers_desc_TEST
 
@@ -295,7 +348,7 @@ time.sleep(2)
 #			http://en.wikipedia.org/wiki/Hinge_loss
 #			http://scikit-learn.org/stable/modules/svm.html#svm-kernels
 #
-svc = svm.SVC(verbose=False, kernel='linear', C=1.0, tol=svc_tol, max_iter=svc_maxIter, random_state=seed)
+svc = svm.SVC(verbose=False, kernel='linear', C=1.0, tol=svc_tol, max_iter=int(svc_maxIter), random_state=seed)
 
 
 # TRAINING CLASSIFIER
@@ -303,7 +356,7 @@ print("  == TRAINING CLASSIFIER on training data ==")
 print("")
 
 # - initializing CV subsets
-crossVal = cross_validation.StratifiedShuffleSplit(data_resp_TRAIN, n_iter=n_CV, test_size=CVTestFraction, random_state=seed)
+crossVal = list(model_selection.StratifiedShuffleSplit(n_splits=n_CV, test_size=CVTestFraction, random_state=seed).split(np.zeros(len(data_resp_TRAIN)), data_resp_TRAIN))
 
 
 # - performing grid search for C range over defined range by stratified cross validation over training data
@@ -339,7 +392,7 @@ for C_val in C_array:
 	nnz_mean.append(np.mean(nnz))
 	nnz_std.append(np.std(nnz))
 	
-	print("    C = %.2e, CV accuracy = %.2e +/- %.2e" % (C_val, scores_CV_mean[-1], scores_CV_std[-1]))
+	print(("    C = %.2e, CV accuracy = %.2e +/- %.2e" % (C_val, scores_CV_mean[-1], scores_CV_std[-1])))
 
 C_gsOpt = C_array[np.argmax(scores_CV_mean)]
 
@@ -370,42 +423,42 @@ plt.legend(loc='best')
 #plt.show()
 plt.savefig('CValGridSearch.png', bbox_inches='tight')
 
-print("  Best C value identified by grid search C_gsOpt = %e" % (C_gsOpt))
-print("  Printing plot %s to file" % ("CValGridSearch.png"))
+print(("  Best C value identified by grid search C_gsOpt = %e" % (C_gsOpt)))
+print(("  Printing plot %s to file" % ("CValGridSearch.png")))
 print("")
 
 
 # - optimizing C value initializing from best grid search result
-print("  (2) Optimizing C value initializing from best grid search result C = %e..." % (C_gsOpt))
+print(("  (2) Optimizing C value initializing from best grid search result C = %e..." % (C_gsOpt)))
 
 svc.set_params(C=C_gsOpt)
 
-print("     Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol)) 
+print(("     Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol))) 
 
 optResult = scipy.optimize.minimize(objFun, math.log(C_gsOpt,10), args=(svc,crossVal,data_desc_TRAIN,data_resp_TRAIN), method='Powell', options={'ftol': optFtol, 'disp': False})
 if optResult.success == False:
-	print optResult
+	print(optResult)
 	print("ERROR: Optimization of C value failed; aborting.")
 	sys.exit()
 
 print("     Optimization complete")
 
-C_opt = math.pow(10,optResult.x)
+C_opt = math.pow(10,float(np.ravel(optResult.x)[0]))
 
-print("  Numerical optimization identified C_opt = %e " % (C_opt))
+print(("  Numerical optimization identified C_opt = %e " % (C_opt)))
 print("")
 
 
 
 
 # - training classifier on all training data at optimal C value
-print("  (3) Training classifier on all training data at optimal C = %e" % (C_opt))
+print(("  (3) Training classifier on all training data at optimal C = %e" % (C_opt)))
 
 svc.set_params(C=C_opt, probability=True)
 
 svc = svc.fit(data_desc_TRAIN, data_resp_TRAIN)
 
-with open("training_weights.csv",'w') as fout:
+with open_w("training_weights.csv", 'w') as fout:
 
 	for header in headers_desc:
 		fout.write(header + ",")
@@ -419,11 +472,11 @@ with open("training_weights.csv",'w') as fout:
 	fout.truncate()	
 	fout.write("\n")
 
-print("   \-> Writing weights to %s" % ("training_weights.csv"))
+print(("   \-> Writing weights to %s" % ("training_weights.csv")))
 
 joblib.dump(svc, 'svc.pkl')
 
-print("   \-> Writing classifier to %s" % ("svc.pkl"))
+print(("   \-> Writing classifier to %s" % ("svc.pkl")))
 
 print("")
 print("")
@@ -444,7 +497,7 @@ TEST_ACCURACY = svc.score(data_desc_TEST, data_resp_TEST)
 data_resp_TEST_PREDSCORE = svc.decision_function(data_desc_TEST)
 
 # - accuracy
-print("    Accuracy = %.3f" % (TEST_ACCURACY))
+print(("    Accuracy = %.3f" % (TEST_ACCURACY)))
 print("")
 
 
@@ -456,7 +509,7 @@ idx_sort = idx_sort[::-1]
 
 data_resp_TEST_CLASSPROB = svc.predict_proba(data_desc_TEST)
 
-with open("sorted_test_instances.csv",'w') as fout:
+with open_w("sorted_test_instances.csv", 'w') as fout:
 
 	fout.write(headers_file + ",")
 	fout.write(headers_index + ",")
@@ -484,7 +537,7 @@ with open("sorted_test_instances.csv",'w') as fout:
 		fout.truncate()
 		fout.write("\n")
 
-print("     \-> Writing sorted test instances to %s" % ("sorted_test_instances.csv"))
+print(("     \-> Writing sorted test instances to %s" % ("sorted_test_instances.csv")))
 print("")
 
 
@@ -493,8 +546,10 @@ print("")
 print("    Computing test metrics as a function of threshold")
 
 nPoints=100
-thresh_array_pos = np.linspace(float(nPoints/2+1)/float(nPoints/2)*np.max(data_resp_TEST_PREDSCORE),0,nPoints/2+1)
-thresh_array_neg = np.linspace(0,float(nPoints/2+1)/float(nPoints/2)*np.min(data_resp_TEST_PREDSCORE),nPoints/2+1)
+# python 3 port: nPoints/2 was integer (floor) division in py2; it is both a
+# scale factor and a linspace sample count, so it must stay an int -> //
+thresh_array_pos = np.linspace(float(nPoints//2+1)/float(nPoints//2)*np.max(data_resp_TEST_PREDSCORE),0,nPoints//2+1)
+thresh_array_neg = np.linspace(0,float(nPoints//2+1)/float(nPoints//2)*np.min(data_resp_TEST_PREDSCORE),nPoints//2+1)
 thresh_array = np.concatenate((thresh_array_pos, thresh_array_neg[1:]))
 
 tp_array = np.empty([0,])
@@ -528,7 +583,7 @@ for thresh in thresh_array:
 			else:
 				tn += 1
 		else:
-			print("ERROR: data_resp_TEST[%d] not {-1,+1}" % (ii))
+			print(("ERROR: data_resp_TEST[%d] not {-1,+1}" % (ii)))
 			sys.exit()
 	
 	tp_array = np.append(tp_array,tp)
@@ -557,7 +612,7 @@ for thresh in thresh_array:
 		mcc_array = np.append(mcc_array,np.nan)
 
 # -- printing
-with open("threshold_metrics.csv",'w') as fout:
+with open_w("threshold_metrics.csv", 'w') as fout:
 	
 	fout.write("threshold" + ",")
 	fout.write("TP" + ",")
@@ -596,11 +651,11 @@ with open("threshold_metrics.csv",'w') as fout:
 		fout.truncate()	
 		fout.write("\n")
 
-print("     \-> Writing metrics to %s" % ("threshold_metrics.csv"))
+print(("     \-> Writing metrics to %s" % ("threshold_metrics.csv")))
 
 
 # -- ROC
-AUROC = np.trapz(tpr_array, fpr_array)
+AUROC = _trapezoid(tpr_array, fpr_array)
 
 plt.figure(1, figsize=(10, 8))
 plt.clf()
@@ -617,7 +672,7 @@ plt.legend(loc='best')
 #plt.show()
 plt.savefig('ROC.png', bbox_inches='tight')
 
-print("     \-> Printing ROC plot to %s (AUROC = %.3f)" % ("ROC.png",AUROC))
+print(("     \-> Printing ROC plot to %s (AUROC = %.3f)" % ("ROC.png",AUROC)))
 
 
 # -- precision-recall curve
@@ -635,7 +690,7 @@ plt.title('Precision-Recall Plot')
 #plt.show()
 plt.savefig('precision-recall.png', bbox_inches='tight')
 
-print("     \-> Printing precision-recall plot to %s" % ("precision-recall.png"))
+print(("     \-> Printing precision-recall plot to %s" % ("precision-recall.png")))
 print("")
 
 

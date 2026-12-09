@@ -24,14 +24,71 @@ import random
 import math
 
 
+def py2shuffle(x, rand=random.random):
+	"""random.shuffle() with Python 2.7 semantics.
+
+	Python 3's shuffle() draws indices with _randbelow() (rejection sampling on
+	getrandbits), consuming the Mersenne Twister stream differently from Python
+	2.7's int(random() * (i+1)). The underlying generator is identical for an
+	integer seed, so reproducing py2's index arithmetic reproduces the published
+	train/test partition exactly.
+	"""
+	for i in reversed(list(range(1, len(x)))):
+		j = int(rand() * (i + 1))
+		x[i], x[j] = x[j], x[i]
+
+
+## python 3 port: py2 file semantics for the trailing-comma idiom
+class _ByteTextFile(object):
+	"""Minimal file wrapper giving Python 2's `open_w(path, 'w')` behaviour.
+
+	These scripts write CSV rows as "field," repeatedly and then drop the final
+	comma with
+
+	    fout.seek(-1, os.SEEK_END)
+	    fout.truncate()
+
+	which Python 3 refuses on a text file ("can't do nonzero end-relative
+	seeks"). In Python 2 a 'w' file was a byte stream, where that seek is legal,
+	so the file is opened in binary mode here and str writes are encoded.
+	Everything else (seek, truncate, flush, close, tell) delegates to the
+	underlying binary file, so the idiom behaves exactly as it did under py2.
+	"""
+
+	def __init__(self, path, mode='w'):
+		self._f = open(path, mode.replace('t', '') + 'b')
+
+	def write(self, s):
+		self._f.write(s.encode('utf-8') if isinstance(s, str) else s)
+
+	def writelines(self, lines):
+		for line in lines:
+			self.write(line)
+
+	def __getattr__(self, name):
+		return getattr(self._f, name)
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		self._f.close()
+		return False
+
+
+def open_w(path, mode='w'):
+	"""open() for writing, with Python 2 byte-stream seek/truncate semantics."""
+	return _ByteTextFile(path, mode)
+
+
 ## methods
 def _usage():
-	print "USAGE: %s <seed> <XX> <filename1> <response1> <filename2> <response2> ..." % sys.argv[0]
-	print "       <seed>      = rng seed (<=0 => use system time)"
-	print "       <XX> 		  = percentage of data to place in training set => (100-X)% in test set"
-	print "       <filenamei> = filename containing descriptors: 1 headerline, col 1 = id, col 2+ = descriptors"
-	print "       <responsei> = response value assigned to all objects in <filenamei>"
-	print "-> Need at least two files to be meaningful or otherwise all response variables are identical"
+	print("USAGE: %s <seed> <XX> <filename1> <response1> <filename2> <response2> ..." % sys.argv[0])
+	print("       <seed>      = rng seed (<=0 => use system time)")
+	print("       <XX> 		  = percentage of data to place in training set => (100-X)% in test set")
+	print("       <filenamei> = filename containing descriptors: 1 headerline, col 1 = id, col 2+ = descriptors")
+	print("       <responsei> = response value assigned to all objects in <filenamei>")
+	print("-> Need at least two files to be meaningful or otherwise all response variables are identical")
 
 
 ## main
@@ -62,7 +119,7 @@ for ii in range(0,len(filenames)):
 		else:
 			headersTmp = f.readline().strip().split(',')
 			if headersTmp != headers:
-				print("ERROR: Headers in %s are not identical to headers in %s; aborting." % (filenames[0], filenames[ii]))
+				print(("ERROR: Headers in %s are not identical to headers in %s; aborting." % (filenames[0], filenames[ii])))
 				sys.exit(-1)
 
 headers = headers[1:]
@@ -89,7 +146,7 @@ for ii in range(0,len(filenames)):
 
 
 # writing composed array to file			
-with open("data_ALL.csv",'w') as fout:
+with open_w("data_ALL.csv", 'w') as fout:
 	for header in headers:
 		fout.write(header + ",")
 	fout.seek(-1, os.SEEK_END)
@@ -113,13 +170,13 @@ idxMax_TEST = len(data_col1)
 
 if seed > 0:
 	random.seed(seed)
-index = range(0,len(data_col1))
-random.shuffle(index)
+index = list(range(0,len(data_col1)))
+py2shuffle(index)
 
 index_TRAIN = index[:idxMax_TRAIN]
 index_TEST = index[idxMax_TRAIN:]
 
-with open("data_TRAIN.csv",'w') as fout:
+with open_w("data_TRAIN.csv", 'w') as fout:
 	for header in headers:
 		fout.write(header + ",")
 	fout.seek(-1, os.SEEK_END)
@@ -135,7 +192,7 @@ with open("data_TRAIN.csv",'w') as fout:
 		fout.truncate()
 		fout.write("\n")
 
-with open("data_TEST.csv",'w') as fout:
+with open_w("data_TEST.csv", 'w') as fout:
 	for header in headers:
 		fout.write(header + ",")
 	fout.seek(-1, os.SEEK_END)
