@@ -1,0 +1,14 @@
+    index distToMargin minHomologyAMP AMP index      fracHel seq
+     4868         4.22           1.11       165        0.375 AKSGCWRHKCNKRHCTKQRDRIHK
+     4875         4.10           1.15       165        0.417 AKSGWNRHKCNKRHCTKQRDRIHK
+     4881         4.35           1.11       165        0.292 AKSGWWRHKCNKRHCTKQRDRIHK
+    55793         3.94           0.99       160        0.000 GLFWKGIHCHRRAESHKYKCNKF
+    58244         1.39          -0.00       147        0.920 GLLSSLSSVAKHVLPHVVPVIAEHL
+    66645         2.12          -0.00       151        0.880 GVVDILKGAAKDIAGHLASKVMNKL
+    66819         2.55           0.04       151        0.920 GVVDILKGAFKDIAGHLASKVMNKL
+   106145         1.96          -0.00       116        0.913 LFKLLGKIIHHVGNFVHGFSHVF
+   157687         3.50           0.04       136        0.917 RRWVRRVRRWVRRHVRVVRRWVRR
+   157743         3.81           0.04       136        0.875 RRWVRRVRRWVRRVVRRVRRWVRR
+   157854         3.59          -0.00       136        0.875 RRWVRRVRRWVRRVVRVVRRWVRR
+   158319         3.89           1.25        44        0.696 RSNNACNKLRKCAKWKAERVKHG
+   173095         4.01           1.19       143        0.609 TGKFHNKKKFYCEALWNMRRRLW

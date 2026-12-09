@@ -1,0 +1,11 @@
+    index distToMargin minHomologyAMP AMP index      fracHel seq
+    14071         3.70           1.27        93        0.786 CWKQYAKHWAECLW
+    14072         3.90           1.24         4        0.692 CWKQYKHWAECLW
+    14076         3.97           1.32         4        0.786 CWKQYYKHWAECLW
+    28277         1.55           0.07        32        0.857 FVLCLVMCKILRKC
+    32972         2.40          -0.00        21        0.846 GLFDIIKKIAESF
+    33832         3.47           0.08        21        0.846 GLWDIIKKIAESF
+    33847         2.88           0.07        33        0.714 GLWGKLWEGVKSAI
+    64149         2.21           0.71        12        0.857 LWRKVVQNIKQFLR
+    80754         3.50           0.90       135        0.769 RKCIKKSIKSIAE
+   101088         3.57           0.95        50        0.000 WPSAEWLWRPLW

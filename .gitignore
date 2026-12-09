@@ -1,0 +1,129 @@
+# ---------------------------------------------------------------------------
+# .gitignore for Helical_AMPsSVM_v1
+#
+# Policy: track CODE, documentation, small curated inputs, and the small
+# model/filter artifacts needed to reproduce or re-run a stage. Exclude the
+# large *generated* data (sequence sampling, homology, PSIPRED output, Pareto
+# dumps), cluster scheduler logs, and vendored/extracted third-party trees.
+#
+# Working tree is ~1.1 GB; tracked content is ~25 MB.
+# ---------------------------------------------------------------------------
+
+# --- OS / editor cruft
+.DS_Store
+._*
+.AppleDouble
+Thumbs.db
+*~
+*.swp
+.idea/
+.vscode/
+
+# --- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+venv/
+.venv/
+env/
+
+# --- Personal / non-project material (travel itineraries, visitor info)
+_visit_info/
+
+# ===========================================================================
+# Third-party vendored code and papers
+# ===========================================================================
+
+# propy is distributed as the tarball (tracked, 1.0 MB); the extracted tree is
+# a build artifact. NOTE: README.md requires two manual patches to
+# propy-1.0/src/propy/CTD.py after extraction -- see the top of README.md.
+2_descriptors/propy-1.0/
+
+# Copyrighted third-party publications and supplementary material
+*.pdf
+*.doc
+*.docx
+2_descriptors/Cao et al. [propy] (2013) SI/
+
+# ...but keep the lab's own documentation of sequence curation
+!1_sequences/AMP_AND_DECOY_SELECTION.pdf
+
+# ===========================================================================
+# Cluster scheduler output (SGE stdout/stderr streams)
+# ===========================================================================
+*.o[0-9]*
+*.e[0-9]*
+*.po[0-9]*
+*.pe[0-9]*
+
+# ===========================================================================
+# Duplicated inputs (canonical copies live in 2_descriptors/ and 4_filter_L1SVC/)
+# ===========================================================================
+# The AAindex database is copied into every stage/run directory; keep one copy.
+aaindex/
+!2_descriptors/aaindex/
+
+# ===========================================================================
+# Large regenerable stage outputs
+# ===========================================================================
+
+# 3_split: data_ALL.csv is the concatenation of the two descriptor files;
+# TRAIN/TEST are tracked because stages 4-6 consume them directly.
+3_split/data_ALL.csv
+
+# 4_filter_L1SVC / 5_filterApply / 6a_linearSVC: the filtered+Z-scored data
+# for the "filterOnly" and "union_noflip" variants is 2.7-14 MB and trivially
+# regenerated. The "intersect_noflip" variant (the published model, ~100 KB)
+# IS tracked, along with every Z_score_mean_std__*.csv, svc.pkl*, metrics CSV
+# and figure.
+**/data_TRAIN_FILTERandZ__filterOnly.csv
+**/data_TRAIN_FILTERandZ__union_noflip.csv
+6a_linearSVC/filterOnly/data_TEST_appliedFILTERandZ.csv
+6a_linearSVC/union_noflip/data_TEST_appliedFILTERandZ.csv
+5_filterApply/filterOnly/data_TEST*.csv
+5_filterApply/union_noflip/data_TEST*.csv
+5_filterApply/intersect_noflip/data_TEST.csv
+5_filterApply/union_noflip_dummythresh/data_TEST.csv
+
+# 101_exhaustive / 102_MC: generated candidate sequence libraries (tens of MB)
+101_exhaustive/**/seqGen*.txt
+102_MC/**/seqGen*.txt
+
+# 1001_pareto: homology, fractional-helicity and Pareto dumps (~818 MB).
+# MATLAB sources, the .sge job scripts and the small pareto_frontier.txt
+# results are kept; everything bulky is dropped.
+1001_pareto/**/seqGen*.txt
+1001_pareto/**/seqGen*.fasta*
+1001_pareto/**/*.proteus
+1001_pareto/**/*.proteus.*
+1001_pareto/**/pareto_all*.txt
+1001_pareto/**/pareto_all_DESCRIPTORS*.csv
+1001_pareto/**/*.mat
+1001_pareto/**/*.fig
+1001_pareto/**/data_TRAIN.csv
+1001_pareto/**/training_weights.csv
+
+# 10001_dtm_Phit_homol_fracHel: generated descriptor table
+10001_dtm_Phit_homol_fracHel/descriptors.csv
+
+# ===========================================================================
+# Compiled MATLAB MEX binaries (platform-specific; rebuild from source)
+# ===========================================================================
+*.mexmaci64
+*.mexa64
+*.mexw64
+
+# ===========================================================================
+# Generic large-artifact catch-alls
+# ===========================================================================
+*.tar
+*.tar.gz
+!2_descriptors/propy-1.0.tar.gz
+*.zip
+*.npz
+*.h5
+*.hdf5
+*.joblib

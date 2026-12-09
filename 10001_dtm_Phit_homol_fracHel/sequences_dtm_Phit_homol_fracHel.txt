@@ -1,0 +1,17 @@
+     idx distToMargin        P(+1) minHomologyAMP AMP index fracHel seq
+       1         1.10  9.74867e-01           1.21       238   0.800 GRDYRTCLTIVQKLKKMVDKPTQRSVSNAATRVCR
+       2         0.84  9.42100e-01           1.06       136   0.600 TRVCRTGRSRWRDVCRNFMR
+       3         0.81  9.37226e-01           1.20       136   0.600 TRVCRTGRSRWRDWCRNFMR
+       4         1.25  9.84313e-01           0.20       103   0.864 FFRKIFRGIVRVGKTIKRLVTG
+       5         1.27  9.85475e-01           0.71        38   0.864 KALAKALAKALAKLLAKLAAKL
+       6         1.10  9.74640e-01           0.81        71   0.909 HALAHALAHALAHLLAHLAAHL
+       7         1.19  9.81116e-01           0.81        71   0.864 KALAHALAHALAHLLAKLAAKL
+       8         1.22  9.83009e-01           0.81        71   0.864 RALARALARALARLLARLAARL
+       9         1.20  9.81911e-01           0.81        71   0.864 RAFARALARALARLFARLAARL
+      10         1.24  9.83923e-01           0.81        71   0.864 RALARAFARALARLLARFAARL
+      11         1.25  9.84502e-01           0.71        44   0.864 KAFAKALAKALAKLFAKLAAKL
+      12         1.29  9.86206e-01           0.81        38   0.864 KALAKAFAKALAKLLAKFAAKL
+      13         1.15  9.78182e-01           0.81        38   0.909 HALAKALAKALAKLLAHLAAHL
+      14         0.93  9.56794e-01           0.04       112   0.870 GIGKFLHSAKKWGKAFVGEIMNS
+      15         0.36  7.72681e-01           0.25       112   0.870 GIGRFLHSARRWGRAFVGEIMNS
+      16         1.63  9.95500e-01           0.98        12   0.778 RLFFKCIYRRFKYGLKRG
