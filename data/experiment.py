@@ -498,6 +498,16 @@ def report():
             w("  %-26s %6s   %s" % (v, "-", "not produced"))
             continue
         rows = read_csv(path)
+        if not rows or not [n for n in rows[0] if n]:
+            # filter_L1SVC.py writes the file even when a variant selects
+            # nothing, so an empty file means zero descriptors survived, not a
+            # failed run. It happens to union_noflip_dummythresh whenever one of
+            # the random dummy descriptors is itself selected in all n_CV folds:
+            # the threshold becomes n_CV and "more folds than the best dummy" is
+            # then unsatisfiable.
+            present.append((v, [], [], []))
+            w("  %-26s %6d   %s" % (v, 0, VARIANT_DOC[v]))
+            continue
         names = [n for n in rows[0] if n]
         means = [float(x) for x in rows[1][:len(names)]]
         stds = [float(x) for x in rows[2][:len(names)]]
@@ -514,6 +524,23 @@ def report():
         w("")
         w("  %s" % VARIANT_DOC[v])
         w("")
+        if not names:
+            w("  NOTHING SURVIVED THIS CRITERION.")
+            w("")
+            dummy = grep_log(log, r"random variable was selected within the \d+ CV folds = (\d+)")
+            if dummy:
+                w("  The filter log reports that the best of the 10 Gaussian random dummy")
+                w("  descriptors was itself selected in %s of the 15 CV folds. This criterion" % dummy)
+                w("  keeps only descriptors selected in MORE folds than that best dummy, so")
+                w("  with the dummy at the maximum the condition cannot be met by anything.")
+                w("")
+                w("  Read it as a warning about the regularisation strength rather than about")
+                w("  the descriptors: at this C the L1-SVC is sparse enough to keep hundreds of")
+                w("  features per fold, and pure noise is then selected every time. Lowering C")
+                w("  (a stronger L1 penalty) is what would make this criterion discriminating")
+                w("  again. intersect_noflip is unaffected and is the variant to use here.")
+                w("")
+            continue
         fams = {}
         for n in names:
             fams.setdefault(family(n), []).append(n)
@@ -557,6 +584,9 @@ def report():
     w("")
     for v, names, _, _ in present:
         if v == "filterOnly":
+            continue
+        if not names:
+            w("  %-26s selected nothing" % v)
             continue
         overlap = [n for n in PUBLISHED_12 if n in set(names)]
         w("  %-26s retains %2d of the published 12, and adds %d that the"
