@@ -1,0 +1,24 @@
+# Expanded alpha-helical AMP set, with its own train/validation partition.
+name = "expanded_alpha_only"
+train_split = "train"
+# the held-out split the model is scored on; any others stay untouched
+eval_split = "validation"
+curate_against = "_holdout/sanity_test.csv"
+
+[splits]
+train = "train.csv"
+validation = "validation.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+[meta]
+notes = """
+Arrived already partitioned; the partition is kept as given. 2658 train +
+299 validation rows before curation.
+
+Being alpha-only, this set cannot contain the beta/disulfide peptides of the
+sanity probe (protegrin-1, RTD-1), so curation removes fewer rows here than
+from expanded_combined.
+"""
