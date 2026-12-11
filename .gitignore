@@ -1,12 +1,11 @@
 # ---------------------------------------------------------------------------
-# .gitignore for Helical_AMPsSVM_v1
+# Policy: track CODE, documentation, dataset inputs, and the small per-run
+# record needed to read or re-run a result. Exclude regenerable bulk
+# (descriptor tables, assembled splits), cluster scheduler logs, and
+# vendored/extracted third-party trees.
 #
-# Policy: track CODE, documentation, small curated inputs, and the small
-# model/filter artifacts needed to reproduce or re-run a stage. Exclude the
-# large *generated* data (sequence sampling, homology, PSIPRED output, Pareto
-# dumps), cluster scheduler logs, and vendored/extracted third-party trees.
-#
-# Working tree is ~1.1 GB; tracked content is ~25 MB.
+# The rule of thumb for runs/: if it is small and says what came out, track it;
+# if it is tens of MB and a rerun regenerates it, do not.
 # ---------------------------------------------------------------------------
 
 # --- OS / editor cruft
@@ -38,18 +37,19 @@ _visit_info/
 # ===========================================================================
 
 # propy is distributed as the tarball (tracked, 1.0 MB); the extracted tree is
-# a build artifact. NOTE: README.md requires two manual patches to
-# propy-1.0/src/propy/CTD.py after extraction -- see the top of README.md.
-2_descriptors/propy-1.0/
+# a build artifact. The Python 3 port in pipeline/propy3/ IS tracked and is
+# what the pipeline imports -- extracting the tarball is only needed for the
+# unported legacy/ stages.
+pipeline/propy-1.0/
 
 # Copyrighted third-party publications and supplementary material
 *.pdf
 *.doc
 *.docx
-2_descriptors/Cao et al. [propy] (2013) SI/
+docs/propy/
 
 # ...but keep the lab's own documentation of sequence curation
-!1_sequences/AMP_AND_DECOY_SELECTION.pdf
+!datasets/published_286/provenance/AMP_AND_DECOY_SELECTION.pdf
 
 # ===========================================================================
 # Cluster scheduler output (SGE stdout/stderr streams)
@@ -60,54 +60,64 @@ _visit_info/
 *.pe[0-9]*
 
 # ===========================================================================
-# Duplicated inputs (canonical copies live in 2_descriptors/ and 4_filter_L1SVC/)
+# Duplicated inputs
 # ===========================================================================
-# The AAindex database is copied into every stage/run directory; keep one copy.
+# The AAindex database is copied into every legacy run directory; keep the one
+# canonical copy under pipeline/.
 aaindex/
-!2_descriptors/aaindex/
+!pipeline/aaindex/
 
 # ===========================================================================
-# Large regenerable stage outputs
+# runs/ -- per-run output
 # ===========================================================================
+# Tracked, because it is the durable record of a result:
+#   run.toml                  what produced the run (params, code SHA)
+#   FEATURES.md               which descriptors came out
+#   selected_features.csv     the same, machine-readable, for tools/compare.py
+#   curation/                 what was dropped and why, plus the curated splits
+#   filter/Z_score_*.csv      the selected descriptors and their Z-statistics
+#   filter/CValGridSearch.*   the C grid search
+#   model/*/                  weights, metrics, the pickled classifier, figures
+#
+# Ignored, because a rerun regenerates it from the dataset:
+runs/*/descriptors/
+runs/*/assembled/
+runs/*/filter/data_TRAIN.csv
+runs/*/filter/data_TRAIN_FILTERandZ__filterOnly.csv
+runs/*/filter/data_TRAIN_FILTERandZ__union_noflip.csv
+runs/*/model/*/data_*.csv
+*.log
 
-# 3_split: data_ALL.csv is the concatenation of the two descriptor files;
-# TRAIN/TEST are tracked because stages 4-6 consume them directly.
-3_split/data_ALL.csv
+# ===========================================================================
+# reference/ -- the committed artifacts of the published Python 2 run, which
+# tools/validate_pipeline.py checks the port against. The two bulky filter
+# variants are regenerable; the published model's own artifacts are tracked.
+# ===========================================================================
+reference/published/filter/data_TRAIN_FILTERandZ__filterOnly.csv
+reference/published/filter/data_TRAIN_FILTERandZ__union_noflip.csv
+reference/published/filterApply/filterOnly/data_*.csv
+reference/published/filterApply/union_noflip/data_*.csv
+reference/published/model/filterOnly/data_*.csv
+reference/published/model/union_noflip/data_*.csv
 
-# 4_filter_L1SVC / 5_filterApply / 6a_linearSVC: the filtered+Z-scored data
-# for the "filterOnly" and "union_noflip" variants is 2.7-14 MB and trivially
-# regenerated. The "intersect_noflip" variant (the published model, ~100 KB)
-# IS tracked, along with every Z_score_mean_std__*.csv, svc.pkl*, metrics CSV
-# and figure.
-**/data_TRAIN_FILTERandZ__filterOnly.csv
-**/data_TRAIN_FILTERandZ__union_noflip.csv
-6a_linearSVC/filterOnly/data_TEST_appliedFILTERandZ.csv
-6a_linearSVC/union_noflip/data_TEST_appliedFILTERandZ.csv
-5_filterApply/filterOnly/data_TEST*.csv
-5_filterApply/union_noflip/data_TEST*.csv
-5_filterApply/intersect_noflip/data_TEST.csv
-5_filterApply/union_noflip_dummythresh/data_TEST.csv
-
-# 101_exhaustive / 102_MC: generated candidate sequence libraries (tens of MB)
-101_exhaustive/**/seqGen*.txt
-102_MC/**/seqGen*.txt
-
-# 1001_pareto: homology, fractional-helicity and Pareto dumps (~818 MB).
-# MATLAB sources, the .sge job scripts and the small pareto_frontier.txt
-# results are kept; everything bulky is dropped.
-1001_pareto/**/seqGen*.txt
-1001_pareto/**/seqGen*.fasta*
-1001_pareto/**/*.proteus
-1001_pareto/**/*.proteus.*
-1001_pareto/**/pareto_all*.txt
-1001_pareto/**/pareto_all_DESCRIPTORS*.csv
-1001_pareto/**/*.mat
-1001_pareto/**/*.fig
-1001_pareto/**/data_TRAIN.csv
-1001_pareto/**/training_weights.csv
-
-# 10001_dtm_Phit_homol_fracHel: generated descriptor table
-10001_dtm_Phit_homol_fracHel/descriptors.csv
+# ===========================================================================
+# legacy/ -- unported Python 2 / MATLAB stages. MATLAB sources, .sge job
+# scripts and small result files are kept; the generated libraries (~818 MB of
+# sequence sampling, homology and PSIPRED output) are not.
+# ===========================================================================
+legacy/101_exhaustive/**/seqGen*.txt
+legacy/102_MC/**/seqGen*.txt
+legacy/1001_pareto/**/seqGen*.txt
+legacy/1001_pareto/**/seqGen*.fasta*
+legacy/1001_pareto/**/*.proteus
+legacy/1001_pareto/**/*.proteus.*
+legacy/1001_pareto/**/pareto_all*.txt
+legacy/1001_pareto/**/pareto_all_DESCRIPTORS*.csv
+legacy/1001_pareto/**/*.mat
+legacy/1001_pareto/**/*.fig
+legacy/1001_pareto/**/data_TRAIN.csv
+legacy/1001_pareto/**/training_weights.csv
+legacy/10001_dtm_Phit_homol_fracHel/descriptors.csv
 
 # ===========================================================================
 # Compiled MATLAB MEX binaries (platform-specific; rebuild from source)
@@ -121,16 +131,10 @@ aaindex/
 # ===========================================================================
 *.tar
 *.tar.gz
-!2_descriptors/propy-1.0.tar.gz
+!pipeline/propy-1.0.tar.gz
 *.zip
 *.npz
 *.h5
 *.hdf5
 *.joblib
-
-# pip artifacts
 *.whl
-
-# experiment intermediates (descriptor tables, assembled data, filter outputs, logs)
-data/_work/
-data/_work_combined/

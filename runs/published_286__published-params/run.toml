@@ -1,0 +1,39 @@
+# Written by tools/run.py; edit nothing here, rerun instead.
+
+[run]
+dataset = "published_286"
+config = "published-params"
+train_split = "train"
+eval_split = "test"
+held_out = ["test"]
+curated_against = ""
+stages_done = ["curate", "descriptors", "assemble", "filter", "model", "report"]
+last_stage = "report"
+last_run_utc = "2026-12-11T19:59:40Z"
+code_sha = "3ec6f0e-dirty"
+python = "3.11.18"
+
+[filter]
+seed = 200184
+alpha_MWU = 1.0
+rho_crit = 0.95
+svc_tol = "1E-4"
+svc_maxIter = "1E6"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-3"
+Cmax = "1E1"
+nC = 15
+optFtol = "1E-2"
+nDummy = 10
+
+[model]
+seed = 200184
+svc_tol = "1E-4"
+svc_maxIter = "1E7"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-4"
+Cmax = "1E3"
+nC = 20
+optFtol = "1E-2"

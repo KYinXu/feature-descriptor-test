@@ -1,0 +1,36 @@
+# The PNAS 2016 training set: 286 helical AMPs + 286 decoys.
+#
+# train.csv / test.csv reproduce the PUBLISHED partition exactly. They were
+# recovered from the committed reference/published/split/data_{TRAIN,TEST}.csv
+# by joining their descFile/seqIndex columns back to the sequence files now in
+# provenance/, so re-running this dataset reproduces the published model rather
+# than drawing a fresh split. Verified: all 572 rows agree with the published
+# descriptor tables on both `length` and `netCharge`, and no sequence appears in
+# both splits.
+#
+# Row ids are synthesised as <class>_<seqIndex> (AMP_001 .. AMP_286,
+# decoy_001 .. decoy_286); seqIndex is the 1-based line number in
+# provenance/seqs_AMP.txt and provenance/seqs_decoy.txt, which is also the key
+# into reference/published/descriptors/.
+name = "published_286"
+train_split = "train"
+# the held-out split the model is scored on; any others stay untouched
+eval_split = "test"
+
+[splits]
+train = "train.csv"
+test = "test.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+# This dataset predates the sanity set and is the published baseline, so it is
+# NOT curated against it: curating would change the partition and it would stop
+# reproducing the paper. Set curate_against to run it as an ordinary dataset.
+curate_against = ""
+
+[meta]
+source = "Lee, Fulan, Wong, Ferguson, PNAS 113(48):13588-13593 (2016)"
+split_by = "pipeline/subsetSplit.py, seed 200184, 85% train"
+provenance = "see provenance/AMP_AND_DECOY_SELECTION.pdf and the per-stage READMEs"

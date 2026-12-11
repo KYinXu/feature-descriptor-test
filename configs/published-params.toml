@@ -1,0 +1,31 @@
+# The parameter set used by the PNAS 2016 paper, exactly as the original
+# README's shell blocks passed them. This is the default config.
+#
+# Cmin/Cmax are LITERAL C values despite what the scripts' docstrings say:
+# filter_L1SVC.py does C_array = np.logspace(log10(Cmin), log10(Cmax), nC).
+name = "published-params"
+
+[filter]
+seed = 200184
+alpha_MWU = 1.0
+rho_crit = 0.95
+svc_tol = "1E-4"
+svc_maxIter = "1E6"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-3"
+Cmax = "1E1"
+nC = 15
+optFtol = "1E-2"
+nDummy = 10
+
+[model]
+seed = 200184
+svc_tol = "1E-4"
+svc_maxIter = "1E7"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-4"
+Cmax = "1E3"
+nC = 20
+optFtol = "1E-2"

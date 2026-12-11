@@ -1,0 +1,26 @@
+# Expanded alpha + beta AMP set, with its own 3-way partition.
+name = "expanded_combined"
+train_split = "train"
+# the held-out split the model is scored on; any others stay untouched
+eval_split = "validation"
+curate_against = "_holdout/sanity_test.csv"
+
+[splits]
+train = "train.csv"
+validation = "validation.csv"
+test = "test.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+[meta]
+notes = """
+train/validation/test are a clean non-overlapping 3-way partition of
+provenance/alpha_and_beta_combined (1).csv.
+
+Read "filtered" in the original filenames narrowly: upstream it meant only
+dropping 4 all-selenocysteine (poly-U) rows. It was NOT sanity-test curation --
+21 sanity repeats remained, 5 of them exact, spread across all three splits.
+Curation is what removes those, and it must be run before the filter.
+"""
