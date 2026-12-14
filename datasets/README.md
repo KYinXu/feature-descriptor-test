@@ -7,8 +7,13 @@ directory name; adding a dataset needs no code change.
 
     datasets/<name>/
         dataset.toml      the manifest (below)
-        <split>.csv       one per split, each: id,label,sequence
+        data.csv          one labeled file: id,label,sequence
         provenance/       optional: the raw files it was built from, papers, etc.
+
+That is the whole of it. You do not partition the data yourself: name the one
+file and `tools/run.py` draws the train/validation split. A dataset that
+arrived already partitioned can declare its own splits instead — see
+"Bringing your own partition" below.
 
 Split CSVs need a header line and three named columns:
 
@@ -35,15 +40,9 @@ descriptor generation part-way.
 ## The manifest
 
 ```toml
-name = "expanded_combined"
-train_split = "train"           # the split the filter trains on
-eval_split = "validation"       # held-out split the model is scored on
+name = "my_dataset"
+data = "data.csv"               # the one labeled file
 curate_against = "_holdout/sanity_test.csv"   # "" to disable curation
-
-[splits]                        # declaration order is preserved
-train = "train.csv"
-validation = "validation.csv"
-test = "test.csv"
 
 [labels]
 "1" = "AMP"
@@ -53,9 +52,58 @@ test = "test.csv"
 notes = """..."""
 ```
 
+That is enough. Everything about the partition has a default:
+
+```toml
+[split]                         # every key optional
+train_fraction = 0.85           # the paper's 85/15
+seed = 200184                   # the paper's seed
+stratify = true                 # hold the AMP/decoy ratio in both parts
+train_name = "train"            # what the two parts are called
+eval_name = "validation"
+```
+
+### How the partition is drawn
+
+- **Before curation**, so it is a function of the data file and the seed alone.
+  Editing the holdout probe re-curates but never re-draws, and a row removed by
+  curation does not pull a different row into training. The cost is that the
+  realised fractions drift a little from `train_fraction`; the run prints what
+  they came out as.
+- **Stratified by class** unless you say otherwise, so the file's AMP/decoy
+  ratio is held in both parts.
+- **Row order inside each part follows the source file.** This is load-bearing,
+  for the reason under ROW ORDER MATTERS above.
+- **Recorded in `runs/<run>/run.toml` under `[split]`**, so a run directory
+  always says which partition produced it.
+
+Reproducing a run therefore takes the data file and the seed, and nothing else.
+Change the seed and the same file gives a different partition: the cheap way to
+see how much a result depends on which rows happened to land in training.
+
+## Bringing your own partition
+
+A dataset that arrived already split declares `[splits]` instead of `data`, and
+those files are used exactly as given — nothing is drawn:
+
+```toml
+name = "expanded_combined"
+train_split = "train"           # the split the filter trains on
+eval_split = "validation"       # held-out split the model is scored on
+
+[splits]                        # declaration order is preserved
+train = "train.csv"
+validation = "validation.csv"
+test = "test.csv"
+```
+
 `eval_split` defaults to the first held-out split. Splits that are neither
 `train_split` nor `eval_split` are never read by any stage — that is how a test
 split stays untouched while you iterate on validation.
+
+`data` and `[splits]` are mutually exclusive; a manifest with both is rejected.
+`published_286` declares `[splits]` because its partition is the published one,
+and redrawing it would stop it reproducing the paper.
 
 ## The holdout probe
 

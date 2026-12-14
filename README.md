@@ -28,7 +28,7 @@ One command, six stages, all output under `runs/<dataset>__<config>/`:
 | `assemble` | the splits in the format the filter expects, keeping the dataset's own partition | `assembled/` |
 | `filter` | L1-SVC feature selection on the training split | `filter/` |
 | `model` | train a classifier per surviving variant, score it on the held-out split | `model/<variant>/` |
-| `report` | what came out, and which descriptors | `FEATURES.md`, `selected_features.csv` |
+| `report` | what came out, and which descriptors | `FEATURES.md`, `features/<variant>.csv`, `selected_features.csv` |
 
 Resumable: each stage checks for its own finished output, so an interrupted run
 costs at most the stage in flight. `--force <stage>` redoes one anyway. Run a
@@ -54,30 +54,38 @@ verified numerics intact. Do not add `--outdir` options to them.
 
 ## Adding a dataset
 
-Drop a directory under `datasets/` — no code change needed:
+Drop a directory under `datasets/` — one labeled CSV and a manifest, no
+code change needed:
 
     datasets/my_dataset/
         dataset.toml
-        train.csv            id,label,sequence   (label 1 = AMP, 0 = decoy)
-        validation.csv
+        data.csv             id,label,sequence   (label 1 = AMP, 0 = decoy)
 
 ```toml
 name = "my_dataset"
-train_split = "train"        # the split the filter trains on
-eval_split = "validation"    # the held-out split the model is scored on
+data = "data.csv"
 curate_against = "_holdout/sanity_test.csv"
-
-[splits]
-train = "train.csv"
-validation = "validation.csv"
 
 [labels]
 "1" = "AMP"
 "0" = "decoy"
 ```
 
-Then `tools/run.py all --dataset my_dataset`. See `datasets/README.md` for the
-contract in full.
+Then `tools/run.py all --dataset my_dataset`. You do not partition the data:
+`run.py` draws the train/validation split itself — 85/15, stratified by class,
+seed 200184, the paper's — before curation, and records it in the run's
+`run.toml`. Override any of that under `[split]`:
+
+```toml
+[split]
+train_fraction = 0.7
+seed = 12345
+```
+
+A dataset that arrived already partitioned declares `[splits]` instead and its
+files are used as given; that is what `published_286` does, because its
+partition is the published one. See `datasets/README.md` for the contract in
+full.
 
 ## Datasets here
 
