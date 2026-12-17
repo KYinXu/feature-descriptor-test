@@ -28,7 +28,7 @@ One command, six stages, all output under `runs/<dataset>__<config>/`:
 | `assemble` | the splits in the format the filter expects, keeping the dataset's own partition | `assembled/` |
 | `filter` | L1-SVC feature selection on the training split | `filter/` |
 | `model` | train a classifier per surviving variant, score it on the held-out split | `model/<variant>/` |
-| `report` | what came out, and which descriptors | `FEATURES.md`, `selected_features.csv` |
+| `report` | what came out, and which descriptors | `FEATURES.md`, `features/<variant>.csv`, `selected_features.csv` |
 
 Resumable: each stage checks for its own finished output, so an interrupted run
 costs at most the stage in flight. `--force <stage>` redoes one anyway. Run a
@@ -42,7 +42,7 @@ single stage by naming it instead of `all`.
     runs/         one directory per dataset x config. All output lands here
     results/      cross-run comparison, written by tools/compare.py
     reference/    the committed Python 2 artefacts the port is validated against
-    tools/        run.py, compare.py, and the two validators
+    tools/        run.py, compare.py, sanity_check.py, and the validators
     docs/         port notes, the original stage-by-stage workflow, propy papers
     legacy/       unported Python 2 / MATLAB stages (see legacy/README.md)
 
@@ -54,45 +54,46 @@ verified numerics intact. Do not add `--outdir` options to them.
 
 ## Adding a dataset
 
-Drop a directory under `datasets/` — no code change needed:
+Drop a directory under `datasets/` — one labeled CSV and a manifest, no
+code change needed:
 
     datasets/my_dataset/
         dataset.toml
-        train.csv            id,label,sequence   (label 1 = AMP, 0 = decoy)
-        validation.csv
+        data.csv             id,label,sequence   (label 1 = AMP, 0 = decoy)
 
 ```toml
 name = "my_dataset"
-train_split = "train"        # the split the filter trains on
-eval_split = "validation"    # the held-out split the model is scored on
+data = "data.csv"
 curate_against = "_holdout/sanity_test.csv"
-
-[splits]
-train = "train.csv"
-validation = "validation.csv"
 
 [labels]
 "1" = "AMP"
 "0" = "decoy"
 ```
 
-Then `tools/run.py all --dataset my_dataset`. See `datasets/README.md` for the
-contract in full.
+Then `tools/run.py all --dataset my_dataset`. You do not partition the data:
+`run.py` draws the train/validation split itself — 85/15, stratified by class,
+seed 200184, the paper's — before curation, and records it in the run's
+`run.toml`. Override any of that under `[split]`:
+
+```toml
+[split]
+train_fraction = 0.7
+seed = 12345
+```
+
+A dataset that arrived already partitioned declares `[splits]` instead and its
+files are used as given; that is what `published_286` does, because its
+partition is the published one. See `datasets/README.md` for the contract in
+full.
 
 ## Datasets here
 
-| dataset | train | splits | curated against holdout |
+| dataset | rows | partition | curated against holdout |
 |---|---:|---|---|
-| `published_286` | 486 | train, test | no — see below |
-| `expanded_alpha_only` | 2658 | train, validation | yes |
-| `expanded_combined` | 2700 | train, validation, test | yes |
-
-`datasets/_holdout/sanity_test.csv` is a 31-sequence probe held out of
-everything. Curation removes from every split any row that repeats one of its
-sequences — exact, fragment (substring), or ≥90% variant — judged on the
-sequence and never on the id. Without it the probe is not a probe: the
-`expanded_combined` files arrived with 21 repeats, 5 of them exact, spread
-across all three splits.
+| `published_286` | 572 | its own, the published one | no — see below |
+| `expanded_alpha_only` | 2957 | its own | yes |
+| `expanded_combined` | 3332 | its own, 3-way | yes |
 
 `published_286` declares no holdout deliberately. Its `train.csv` / `test.csv`
 reproduce the **published partition**, recovered from
@@ -108,8 +109,7 @@ control: the same code path over the paper's own data.
   descriptor tables exactly as the paper did, and compares against
   `reference/published/`. This is the byte-level guarantee.
 - **What descriptors does this dataset select?**
-  `tools/run.py` — the dataset-driven path, with the partition taken from the
-  dataset rather than drawn fresh.
+  `tools/run.py` — the dataset-driven path, on any data you give it.
 
 They are not the same test, and `published_286` is where they meet.
 

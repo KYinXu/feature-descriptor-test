@@ -19,7 +19,8 @@ else; the pipeline/ scripts are never written to, and the dataset is read-only.
   model        train a classifier per surviving variant and score it on the
                evaluation split        -> model/<variant>/
   report       what came out, and which descriptors
-                                       -> FEATURES.md, selected_features.csv
+                                       -> FEATURES.md, features/<variant>.csv,
+                                          selected_features.csv
 
 RESUMABLE. Every stage checks for its own finished output first, so killing a
 run costs at most the stage in flight. Descriptor tables are reused while the
@@ -37,6 +38,7 @@ import csv
 import difflib
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -68,6 +70,23 @@ MIN_LENGTH = 8          # propy's PseAAC needs length > v_lambda = 7
 FRAGMENT_EXEMPT_HOLDOUT_IDS = {"R9"}
 
 CLASSES = (("AMP", "1", "+1"), ("decoy", "0", "-1"))
+
+# ---- drawing a partition from a single labeled file -----------------------
+
+# The paper split 85/15 with seed 200184 (pipeline/subsetSplit.py); a dataset
+# that does not say otherwise gets the same, so a single-file dataset is
+# comparable with published_286 by default.
+DEFAULT_TRAIN_FRACTION = 0.85
+DEFAULT_TRAIN_PERCENT = 85        # subsetSplit.py takes a percentage, not a fraction
+DEFAULT_SPLIT_SEED = 200184
+
+# "stratified": drawn here, over the sequences, before curation.
+# "subsetSplit": pipeline/subsetSplit.py over the descriptor tables, after
+# generation -- the legacy path, for reproducing a pre-port run.
+SPLIT_METHODS = ("stratified", "subsetSplit")
+
+# the pseudo-split curate and descriptors use when there is no partition yet
+POOL = "all"
 
 # ---- the filter's four selection variants ---------------------------------
 
@@ -110,12 +129,22 @@ class Dataset(object):
         with open(manifest, "rb") as fh:
             self.meta = tomllib.load(fh)
 
-        self.splits = list(self.meta["splits"])           # declaration order
-        self.split_files = dict(self.meta["splits"])
-        self.train_split = self.meta.get("train_split", self.splits[0])
-        if self.train_split not in self.splits:
-            sys.exit("%s: train_split '%s' is not one of the splits (%s)"
-                     % (name, self.train_split, ", ".join(self.splits)))
+        # Two ways to describe a dataset:
+        #   data = "data.csv"   one labeled file; run.py draws the partition
+        #   [splits]            the partition is the dataset's own, as given
+        self.source_file = self.meta.get("data")
+        self.derived_split = self.source_file is not None
+        if self.derived_split and "splits" in self.meta:
+            sys.exit("%s: declare either data = \"...\" (one file, partition "
+                     "drawn here) or [splits] (your own partition), not both"
+                     % name)
+        if not self.derived_split and "splits" not in self.meta:
+            sys.exit("%s: needs either data = \"...\" or a [splits] table" % name)
+
+        if self.derived_split:
+            self._init_derived()
+        else:
+            self._init_declared()
 
         self.held_out = [s for s in self.splits if s != self.train_split]
         # which held-out split the model is scored on; the rest stay untouched
@@ -129,6 +158,105 @@ class Dataset(object):
         if self.curate_against and not os.path.exists(self.curate_against):
             sys.exit("%s: curate_against file not found: %s"
                      % (name, rel(self.curate_against)))
+
+    def _init_derived(self):
+        """data = "<file>" -- one labeled file, partitioned by this script."""
+        name = self.name
+        sp = self.meta.get("split", {})
+        self.source_path = os.path.join(self.dir, self.source_file)
+        if not os.path.exists(self.source_path):
+            sys.exit("%s: data file not found: %s"
+                     % (name, rel(self.source_path)))
+
+        self.split_method = sp.get("method", "stratified")
+        if self.split_method not in SPLIT_METHODS:
+            sys.exit("%s: [split] method must be one of %s, got %r"
+                     % (name, " / ".join(SPLIT_METHODS), self.split_method))
+        self.split_seed = int(sp.get("seed", DEFAULT_SPLIT_SEED))
+
+        if self.split_method == "subsetSplit":
+            return self._init_subset_split(sp)
+
+        self.train_fraction = float(sp.get("train_fraction", DEFAULT_TRAIN_FRACTION))
+        if not 0.0 < self.train_fraction < 1.0:
+            sys.exit("%s: [split] train_fraction must be between 0 and 1, got %s"
+                     % (name, self.train_fraction))
+        self.stratify = bool(sp.get("stratify", True))
+
+        train_name = sp.get("train_name", "train")
+        eval_name = sp.get("eval_name", "validation")
+        if train_name == eval_name:
+            sys.exit("%s: [split] train_name and eval_name must differ" % name)
+        self.splits = [train_name, eval_name]
+        self.split_files = {}                 # derived; nothing on disk
+        self.train_split = train_name
+        if self.meta.get("train_split", train_name) != train_name:
+            sys.exit("%s: train_split is set by [split] train_name for a "
+                     "single-file dataset" % name)
+        if self.meta.get("eval_split", eval_name) != eval_name:
+            sys.exit("%s: eval_split is set by [split] eval_name for a "
+                     "single-file dataset" % name)
+        self.meta["eval_split"] = eval_name
+
+    def _init_subset_split(self, sp):
+        """method = "subsetSplit" -- the legacy split, for reproducing old runs.
+
+        pipeline/subsetSplit.py partitions the DESCRIPTOR TABLES, not the
+        sequences, and does it after descriptor generation: it concatenates the
+        AMP table then the decoy table and shuffles the whole thing with
+        Python 2.7's index arithmetic. That is a different draw from the
+        stratified sequence-level split, and the only way to land on the
+        partition an old run used.
+
+        Consequences, all of them inherited from the script:
+          - NOT stratified. Class balance in each part is whatever the shuffle
+            gave; a balanced input does not give balanced parts.
+          - The parts are named train/test, because subsetSplit.py writes
+            data_TRAIN.csv and data_TEST.csv and nothing downstream renames.
+          - Row order inside each part is the shuffle's order, not the file's.
+        """
+        name = self.name
+        self.train_percent = int(sp.get("train_percent", DEFAULT_TRAIN_PERCENT))
+        if not 0 < self.train_percent < 100:
+            sys.exit("%s: [split] train_percent must be between 1 and 99, got %s"
+                     % (name, self.train_percent))
+        self.train_fraction = self.train_percent / 100.0
+        self.stratify = False
+
+        for key in ("train_name", "eval_name", "train_fraction", "stratify"):
+            if key in sp:
+                sys.exit("%s: [split] %s does not apply to method = "
+                         "\"subsetSplit\"; it fixes the names train/test and "
+                         "takes train_percent" % (name, key))
+        self.splits = ["train", "test"]
+        self.split_files = {}
+        self.train_split = "train"
+        self.meta["eval_split"] = "test"
+
+    @property
+    def pooled(self):
+        """True when the partition is drawn after descriptor generation.
+
+        curate and descriptors then work over one pooled bucket (POOL), since
+        there is nothing to split by yet, and assemble draws the partition.
+        """
+        return self.derived_split and self.split_method == "subsetSplit"
+
+    @property
+    def stage_splits(self):
+        """The buckets curate and descriptors run over."""
+        return [POOL] if self.pooled else self.splits
+
+    def _init_declared(self):
+        """[splits] -- the dataset's own partition, used as given."""
+        name = self.name
+        self.split_method = None
+        self.splits = list(self.meta["splits"])           # declaration order
+        self.split_files = dict(self.meta["splits"])
+        self.train_split = self.meta.get("train_split", self.splits[0])
+        if self.train_split not in self.splits:
+            sys.exit("%s: train_split '%s' is not one of the splits (%s)"
+                     % (name, self.train_split, ", ".join(self.splits)))
 
         for split, fn in self.meta["splits"].items():
             path = os.path.join(self.dir, fn)
@@ -169,6 +297,7 @@ class Run(object):
         self.assembled = os.path.join(self.dir, "assembled")
         self.filter = os.path.join(self.dir, "filter")
         self.model = os.path.join(self.dir, "model")
+        self.features = os.path.join(self.dir, "features")
         for d in (self.curation, self.descriptors, self.assembled,
                   self.filter, self.model):
             os.makedirs(d, exist_ok=True)
@@ -220,6 +349,60 @@ def load_rows(path):
         r["id"] = r["id"].strip()
         r["label"] = (r.get("label") or "").strip()
     return rows
+
+
+def draw_partition(ds, rows):
+    """Split one labeled file into ds.splits. Deterministic in the seed.
+
+    Drawn BEFORE curation, so the partition is a function of the data file and
+    the seed alone: editing the holdout probe re-curates but never re-draws,
+    and a row removed by curation does not pull a different row into training.
+    The cost is that the realised fractions drift from train_fraction by
+    however unevenly curation removed rows -- the report prints what they came
+    out as.
+
+    Class balance is held by drawing within each label separately
+    (stratify = true, the default).
+
+    ROW ORDER inside each part follows the source file. filter_L1SVC.py takes
+    its CV folds with StratifiedShuffleSplit over the rows as ordered, so this
+    is load-bearing: emitting all AMPs then all decoys would select different
+    descriptors than the interleaved order the file declares.
+    """
+    train_name, eval_name = ds.splits
+    rng = random.Random(ds.split_seed)
+
+    if ds.stratify:
+        groups = [[i for i, r in enumerate(rows) if r["label"] == label]
+                  for _, label, _ in CLASSES]
+        placed = set(i for g in groups for i in g)
+        stray = [rows[i] for i in range(len(rows)) if i not in placed]
+        if stray:
+            labels = sorted(set(r["label"] for r in stray))
+            sys.exit("%s: %d row(s) carry a label that is neither 1 nor 0 (%s), "
+                     "e.g. id %s"
+                     % (rel(ds.source_path), len(stray),
+                        ", ".join(repr(l) for l in labels), stray[0]["id"]))
+    else:
+        groups = [list(range(len(rows)))]
+
+    train_idx = set()
+    for g in groups:
+        order = list(g)
+        rng.shuffle(order)
+        train_idx.update(order[:int(round(ds.train_fraction * len(g)))])
+
+    parts = collections.OrderedDict((s, []) for s in ds.splits)
+    for i, r in enumerate(rows):
+        parts[train_name if i in train_idx else eval_name].append(r)
+
+    for name, part in parts.items():
+        if not part:
+            sys.exit("%s: the %s part came out empty -- %d rows split %g/%g is "
+                     "too few; lower [split] train_fraction or add data"
+                     % (rel(ds.source_path), name, len(rows),
+                        ds.train_fraction, 1 - ds.train_fraction))
+    return parts
 
 
 def read_csv(path):
@@ -356,6 +539,26 @@ def write_run_toml(run, stage):
              'code_sha = "%s"' % git_sha(),
              'python = "%s"' % sys.version.split()[0],
              ""]
+    if run.ds.pooled:
+        lines += ["[split]",
+                  '# pipeline/subsetSplit.py over the descriptor tables, as the',
+                  '# pre-port runs drew it: AMP table then decoy, py2 shuffle',
+                  'method = "subsetSplit"',
+                  'source = "%s"' % run.ds.source_file,
+                  "train_percent = %d" % run.ds.train_percent,
+                  "seed = %d" % run.ds.split_seed,
+                  "stratify = false",
+                  ""]
+    elif run.ds.derived_split:
+        # a partition drawn here is only reproducible if its terms are recorded
+        lines += ["[split]",
+                  '# drawn by tools/run.py from one labeled file, before curation',
+                  'method = "stratified"',
+                  'source = "%s"' % run.ds.source_file,
+                  "train_fraction = %g" % run.ds.train_fraction,
+                  "seed = %d" % run.ds.split_seed,
+                  "stratify = %s" % ("true" if run.ds.stratify else "false"),
+                  ""]
     for section, keys in (("filter", FILTER_ARGS), ("model", MODEL_ARGS)):
         lines.append("[%s]" % section)
         for k in keys:
@@ -372,7 +575,21 @@ def write_run_toml(run, stage):
 
 def stage_curate(run, force=False):
     ds = run.ds
-    splits = {s: load_rows(ds.split_path(s)) for s in ds.splits}
+    if ds.pooled:
+        # the partition comes later, from subsetSplit.py in the assemble stage
+        splits = {POOL: load_rows(ds.source_path)}
+        print("  %s: %d rows, pooled; %s draws the partition in assemble"
+              % (rel(ds.source_path), len(splits[POOL]), "subsetSplit.py"))
+    elif ds.derived_split:
+        source = load_rows(ds.source_path)
+        splits = draw_partition(ds, source)
+        print("  %s: %d rows -> %s (seed %d, train_fraction %g%s)"
+              % (rel(ds.source_path), len(source),
+                 ", ".join("%d %s" % (len(splits[s]), s) for s in ds.splits),
+                 ds.split_seed, ds.train_fraction,
+                 ", stratified" if ds.stratify else ""))
+    else:
+        splits = {s: load_rows(ds.split_path(s)) for s in ds.splits}
 
     holdout, holdout_by_seq = [], collections.OrderedDict()
     if ds.curate_against:
@@ -429,7 +646,7 @@ def stage_curate(run, force=False):
 
     _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq)
 
-    for name in ds.splits:
+    for name in ds.stage_splits:
         lines = ["id,label,sequence"]
         lines += ["%s,%s,%s" % (r["id"], r["label"], r["sequence"]) for r in kept[name]]
         write_if_changed(run.curated_file(name), "\n".join(lines) + "\n")
@@ -449,10 +666,11 @@ def stage_curate(run, force=False):
                   % (rel(run.seq_file(name, tag)), len(rows),
                      "" if changed else "  (unchanged)"))
 
-    total = sum(len(removed[n]) for n in ds.splits)
+    total = sum(len(removed[n]) for n in ds.stage_splits)
     if ds.curate_against:
         print("  removed %d rows in total: %s"
-              % (total, ", ".join("%d from %s" % (len(removed[n]), n) for n in ds.splits)))
+              % (total, ", ".join("%d from %s" % (len(removed[n]), n)
+                                  for n in ds.stage_splits)))
     else:
         print("  no holdout set for this dataset; removed %d undescribable rows" % total)
     write_run_toml(run, "curate")
@@ -470,8 +688,22 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
       % (ds.name, run.config_name))
     w("")
     w("Sources")
-    for name in ds.splits:
-        w("  %-11s %s" % (name, rel(ds.split_path(name))))
+    if ds.pooled:
+        w("  %-11s %s" % ("data", rel(ds.source_path)))
+        w("  %-11s pipeline/subsetSplit.py, %d%% train, seed %d, over the"
+          % ("partition", ds.train_percent, ds.split_seed))
+        w("  %-11s descriptor tables in the assemble stage -- not stratified"
+          % "")
+        w("  %-11s %s" % ("parts", ", ".join(ds.splits)))
+    elif ds.derived_split:
+        w("  %-11s %s" % ("data", rel(ds.source_path)))
+        w("  %-11s drawn from it before curation: %g / %g, seed %d%s"
+          % ("partition", ds.train_fraction, 1 - ds.train_fraction,
+             ds.split_seed, ", stratified by class" if ds.stratify else ""))
+        w("  %-11s %s" % ("parts", ", ".join(ds.splits)))
+    else:
+        for name in ds.splits:
+            w("  %-11s %s" % (name, rel(ds.split_path(name))))
     w("  %-11s %s" % ("holdout", rel(ds.curate_against) if ds.curate_against else "(none)"))
     w("")
     w("The filter trains on the '%s' split." % ds.train_split)
@@ -520,7 +752,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
         w("")
 
     kinds = ("exact", "fragment", "variant", "undescribable")
-    for name in ds.splits:
+    for name in ds.stage_splits:
         rows = splits[name]
         w("")
         w("")
@@ -557,7 +789,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
     w("")
     w("  %-12s %6s %7s %9s %8s %14s %7s"
       % ("split", "in", "exact", "fragment", "variant", "undescribable", "kept"))
-    for name in ds.splits:
+    for name in ds.stage_splits:
         c = collections.Counter(r["_kind"] for r in removed[name])
         w("  %-12s %6d %7d %9d %8d %14d %7d"
           % (name, len(splits[name]), c["exact"], c["fragment"], c["variant"],
@@ -567,17 +799,17 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
     w("OTHER CHECKS ON THE CURATED SPLITS")
     w("==================================")
     w("")
-    for name in ds.splits:
+    for name in ds.stage_splits:
         counts = collections.Counter(r["sequence"] for r in kept[name])
         dups = {k: v for k, v in counts.items() if v > 1}
         w("  duplicate sequences within %-11s : %d" % (name, len(dups)))
-    for i, a in enumerate(ds.splits):
-        for b in ds.splits[i + 1:]:
+    for i, a in enumerate(ds.stage_splits):
+        for b in ds.stage_splits[i + 1:]:
             sa = {r["sequence"] for r in kept[a]}
             shared = [r["id"] for r in kept[b] if r["sequence"] in sa]
             w("  sequences shared by %-11s and %-11s : %d%s"
               % (a, b, len(shared), (" (" + ", ".join(shared[:6]) + ")") if shared else ""))
-    for name in ds.splits:
+    for name in ds.stage_splits:
         lens = sorted(len(r["sequence"]) for r in kept[name])
         if lens:
             w("  %-11s length min/median/max        : %d / %d / %d"
@@ -595,7 +827,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
 # =========================================================================
 
 def stage_descriptors(run, force=False):
-    for split in run.ds.splits:
+    for split in run.ds.stage_splits:
         for tag, _, _ in CLASSES:
             seqs = run.seq_file(split, tag)
             if not os.path.exists(seqs):
@@ -653,6 +885,9 @@ def stage_assemble(run, force=False):
     CSV's order makes a run a function of the dataset file, and lets
     published_286 reproduce the published folds.
     """
+    if run.ds.pooled:
+        return _assemble_subset_split(run)
+
     header = None
     for split in run.ds.splits:
         out_rows, counts = [], {}
@@ -706,6 +941,51 @@ def stage_assemble(run, force=False):
         print("  %-54s %4d rows (%d AMP / %d decoy), %d descriptors"
               % (rel(path), len(out_rows), counts.get("AMP", 0),
                  counts.get("decoy", 0), len(header) - 1))
+    write_run_toml(run, "assemble")
+
+
+def _assemble_subset_split(run):
+    """Draw the partition with pipeline/subsetSplit.py, as the old runs did.
+
+    The script is called exactly as the original runbook and the pre-port
+    shell scripts called it:
+
+        subsetSplit.py <seed> <percent> descriptors_AMP.csv 1 descriptors_decoy.csv -1
+
+    AMP table first, decoy table second, because the shuffle runs over the two
+    concatenated in that order -- swapping them is a different partition. The
+    script writes data_TRAIN.csv and data_TEST.csv into the working directory,
+    which is where assembled/ wants them, and data_ALL.csv alongside.
+
+    Responses are written as "1"/"-1" rather than the "+1"/"-1" the other
+    assemble path uses, because that is what the old runs passed. Nothing reads
+    them as strings: filter_L1SVC.py and linearSVC.py both int() the column.
+    """
+    ds = run.ds
+    srcs = []
+    for tag, _, _ in CLASSES:
+        path = run.desc_file(POOL, tag)
+        if not os.path.exists(path):
+            sys.exit("missing %s -- run the descriptors stage first" % rel(path))
+        local = "descriptors_%s.csv" % tag
+        shutil.copyfile(path, os.path.join(run.assembled, local))
+        srcs.append(local)
+
+    args = [ds.split_seed, ds.train_percent,
+            srcs[0], "1",          # AMP    -> response +1
+            srcs[1], "-1"]         # decoy  -> response -1
+    run_script("subsetSplit.py", args, cwd=run.assembled, log="subsetSplit.log")
+
+    for split in ds.splits:
+        path = run.assembled_file(split)
+        if not os.path.exists(path):
+            sys.exit("subsetSplit.py produced no %s in %s"
+                     % (os.path.basename(path), rel(run.assembled)))
+        rows = read_csv(path)
+        body = [r for r in rows[1:] if r]
+        pos = sum(1 for r in body if int(r[2]) > 0)
+        print("  %-54s %4d rows (%d AMP / %d decoy), %d descriptors"
+              % (rel(path), len(body), pos, len(body) - pos, len(rows[0]) - 3))
     write_run_toml(run, "assemble")
 
 
@@ -866,7 +1146,7 @@ def stage_report(run, force=False):
         sys.exit("missing %s -- run the assemble stage first" % rel(train_path))
     train_rows = read_csv(train_path)
     n_train = len(train_rows) - 1
-    n_pos = sum(1 for r in train_rows[1:] if r[2] == "+1")
+    n_pos = sum(1 for r in train_rows[1:] if r and int(r[2]) > 0)
     n_desc_in = len(train_rows[0]) - 3
     log = os.path.join(run.filter, "filter.log")
 
@@ -885,14 +1165,31 @@ def stage_report(run, force=False):
     w("    run        %s" % rel(run.dir))
     w("")
     w("```")
-    w("Training   the dataset's own '%s' split: %d sequences (%d AMP / %d decoy),"
-      % (ds.train_split, n_train, n_pos, n_train - n_pos))
+    if ds.pooled:
+        w("Partition  pipeline/subsetSplit.py over the descriptor tables:")
+        w("           %d%% train, seed %d, NOT stratified -- the legacy draw,"
+          % (ds.train_percent, ds.split_seed))
+        w("           so this run is comparable with a pre-port run of %s"
+          % ds.source_file)
+        w("Training   the 'train' part: %d sequences (%d AMP / %d decoy),"
+          % (n_train, n_pos, n_train - n_pos))
+    elif ds.derived_split:
+        w("Partition  drawn here from %s: %g train / %g %s,"
+          % (ds.source_file, ds.train_fraction, 1 - ds.train_fraction,
+             ds.eval_split))
+        w("           seed %d%s, drawn before curation"
+          % (ds.split_seed, ", stratified by class" if ds.stratify else ""))
+        w("Training   the '%s' part: %d sequences (%d AMP / %d decoy),"
+          % (ds.train_split, n_train, n_pos, n_train - n_pos))
+    else:
+        w("Training   the dataset's own '%s' split: %d sequences (%d AMP / %d decoy),"
+          % (ds.train_split, n_train, n_pos, n_train - n_pos))
     w("           %d descriptors in" % n_desc_in)
     if ds.curate_against:
         w("Curation   against %s" % rel(ds.curate_against))
         w("           (see curation/REMOVED_SEQUENCES.txt in this run)")
     else:
-        w("Curation   none declared; the dataset's partition is used as given")
+        w("Curation   none declared; every row of the input is used")
     if ds.held_out:
         w("Held out   %s -- the filter never sees %s"
           % (", ".join(ds.held_out), "it" if len(ds.held_out) == 1 else "them"))
@@ -1017,6 +1314,17 @@ def stage_report(run, force=False):
     with open(path, "w") as fh:
         fh.write("\n".join(out) + "\n")
     print("  %s" % rel(path))
+
+    # one file per variant: the selected descriptors, on their own
+    os.makedirs(run.features, exist_ok=True)
+    for v, names, means, stds in present:
+        vrows = [("descriptor", "family", "mean", "std")]
+        for n, m, s in zip(names, means, stds):
+            vrows.append((n, family(n), repr(m), repr(s)))
+        vpath = os.path.join(run.features, "%s.csv" % v)
+        with open(vpath, "w", newline="") as fh:
+            csv.writer(fh).writerows(vrows)
+        print("  %-54s %d descriptors" % (rel(vpath), len(vrows) - 1))
 
     # machine-readable, for tools/compare.py
     rows = [("run", "dataset", "config", "variant", "descriptor", "family",
