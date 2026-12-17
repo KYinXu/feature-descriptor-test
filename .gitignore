@@ -86,6 +86,9 @@ runs/*/filter/data_TRAIN.csv
 runs/*/filter/data_TRAIN_FILTERandZ__filterOnly.csv
 runs/*/filter/data_TRAIN_FILTERandZ__union_noflip.csv
 runs/*/model/*/data_*.csv
+# tools/sanity_check.py scratch: copies of the descriptor table, the Z-score
+# file and the classifier, plus its predictions. All regenerable from the run.
+runs/*/sanity/
 *.log
 
 # ===========================================================================

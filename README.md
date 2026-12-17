@@ -42,7 +42,7 @@ single stage by naming it instead of `all`.
     runs/         one directory per dataset x config. All output lands here
     results/      cross-run comparison, written by tools/compare.py
     reference/    the committed Python 2 artefacts the port is validated against
-    tools/        run.py, compare.py, and the two validators
+    tools/        run.py, compare.py, sanity_check.py, and the validators
     docs/         port notes, the original stage-by-stage workflow, propy papers
     legacy/       unported Python 2 / MATLAB stages (see legacy/README.md)
 
@@ -89,18 +89,11 @@ full.
 
 ## Datasets here
 
-| dataset | train | splits | curated against holdout |
+| dataset | rows | partition | curated against holdout |
 |---|---:|---|---|
-| `published_286` | 486 | train, test | no — see below |
-| `expanded_alpha_only` | 2658 | train, validation | yes |
-| `expanded_combined` | 2700 | train, validation, test | yes |
-
-`datasets/_holdout/sanity_test.csv` is a 31-sequence probe held out of
-everything. Curation removes from every split any row that repeats one of its
-sequences — exact, fragment (substring), or ≥90% variant — judged on the
-sequence and never on the id. Without it the probe is not a probe: the
-`expanded_combined` files arrived with 21 repeats, 5 of them exact, spread
-across all three splits.
+| `published_286` | 572 | its own, the published one | no — see below |
+| `expanded_alpha_only` | 2957 | its own | yes |
+| `expanded_combined` | 3332 | its own, 3-way | yes |
 
 `published_286` declares no holdout deliberately. Its `train.csv` / `test.csv`
 reproduce the **published partition**, recovered from
@@ -116,8 +109,7 @@ control: the same code path over the paper's own data.
   descriptor tables exactly as the paper did, and compares against
   `reference/published/`. This is the byte-level guarantee.
 - **What descriptors does this dataset select?**
-  `tools/run.py` — the dataset-driven path, with the partition taken from the
-  dataset rather than drawn fresh.
+  `tools/run.py` — the dataset-driven path, on any data you give it.
 
 They are not the same test, and `published_286` is where they meet.
 

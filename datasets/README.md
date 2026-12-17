@@ -63,7 +63,41 @@ train_name = "train"            # what the two parts are called
 eval_name = "validation"
 ```
 
-### How the partition is drawn
+### Which method draws it
+
+`[split] method` picks between two draws. They land on different partitions;
+the choice is about what you want to compare against.
+
+| method | where it splits | stratified | use it when |
+|---|---|---|---|
+| `stratified` (default) | the sequences, before curation | yes | a new dataset |
+| `subsetSplit` | the descriptor tables, after generation | no | reproducing a pre-port run |
+
+`subsetSplit` hands the work to `pipeline/subsetSplit.py`, the original script,
+called exactly as the old runbooks called it:
+
+```toml
+[split]
+method = "subsetSplit"
+train_percent = 85          # subsetSplit.py takes a percentage
+seed = 200184
+```
+
+It concatenates the AMP descriptor table and the decoy table, in that order,
+and shuffles the whole thing with Python 2.7's index arithmetic. So:
+
+- **Not stratified.** A balanced input does not give balanced parts.
+- **The parts are named `train` and `test`**, because the script writes
+  `data_TRAIN.csv` / `data_TEST.csv`. `train_name`, `eval_name`,
+  `train_fraction` and `stratify` are rejected with this method.
+- **Row order inside each part is the shuffle's**, not the file's.
+- **`data.csv` row order is load-bearing**: put the AMP rows first, then the
+  decoys, each in the order of the original sequence files. That is the order
+  the shuffle runs over, so changing it changes the partition.
+- **Curation must be off** (`curate_against = ""`) to reproduce an uncurated
+  run: removing a row changes the row count the shuffle runs over.
+
+### How the stratified partition is drawn
 
 - **Before curation**, so it is a function of the data file and the seed alone.
   Editing the holdout probe re-curates but never re-draws, and a row removed by

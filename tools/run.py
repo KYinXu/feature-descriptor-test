@@ -77,7 +77,16 @@ CLASSES = (("AMP", "1", "+1"), ("decoy", "0", "-1"))
 # that does not say otherwise gets the same, so a single-file dataset is
 # comparable with published_286 by default.
 DEFAULT_TRAIN_FRACTION = 0.85
+DEFAULT_TRAIN_PERCENT = 85        # subsetSplit.py takes a percentage, not a fraction
 DEFAULT_SPLIT_SEED = 200184
+
+# "stratified": drawn here, over the sequences, before curation.
+# "subsetSplit": pipeline/subsetSplit.py over the descriptor tables, after
+# generation -- the legacy path, for reproducing a pre-port run.
+SPLIT_METHODS = ("stratified", "subsetSplit")
+
+# the pseudo-split curate and descriptors use when there is no partition yet
+POOL = "all"
 
 # ---- the filter's four selection variants ---------------------------------
 
@@ -159,11 +168,19 @@ class Dataset(object):
             sys.exit("%s: data file not found: %s"
                      % (name, rel(self.source_path)))
 
+        self.split_method = sp.get("method", "stratified")
+        if self.split_method not in SPLIT_METHODS:
+            sys.exit("%s: [split] method must be one of %s, got %r"
+                     % (name, " / ".join(SPLIT_METHODS), self.split_method))
+        self.split_seed = int(sp.get("seed", DEFAULT_SPLIT_SEED))
+
+        if self.split_method == "subsetSplit":
+            return self._init_subset_split(sp)
+
         self.train_fraction = float(sp.get("train_fraction", DEFAULT_TRAIN_FRACTION))
         if not 0.0 < self.train_fraction < 1.0:
             sys.exit("%s: [split] train_fraction must be between 0 and 1, got %s"
                      % (name, self.train_fraction))
-        self.split_seed = int(sp.get("seed", DEFAULT_SPLIT_SEED))
         self.stratify = bool(sp.get("stratify", True))
 
         train_name = sp.get("train_name", "train")
@@ -181,9 +198,59 @@ class Dataset(object):
                      "single-file dataset" % name)
         self.meta["eval_split"] = eval_name
 
+    def _init_subset_split(self, sp):
+        """method = "subsetSplit" -- the legacy split, for reproducing old runs.
+
+        pipeline/subsetSplit.py partitions the DESCRIPTOR TABLES, not the
+        sequences, and does it after descriptor generation: it concatenates the
+        AMP table then the decoy table and shuffles the whole thing with
+        Python 2.7's index arithmetic. That is a different draw from the
+        stratified sequence-level split, and the only way to land on the
+        partition an old run used.
+
+        Consequences, all of them inherited from the script:
+          - NOT stratified. Class balance in each part is whatever the shuffle
+            gave; a balanced input does not give balanced parts.
+          - The parts are named train/test, because subsetSplit.py writes
+            data_TRAIN.csv and data_TEST.csv and nothing downstream renames.
+          - Row order inside each part is the shuffle's order, not the file's.
+        """
+        name = self.name
+        self.train_percent = int(sp.get("train_percent", DEFAULT_TRAIN_PERCENT))
+        if not 0 < self.train_percent < 100:
+            sys.exit("%s: [split] train_percent must be between 1 and 99, got %s"
+                     % (name, self.train_percent))
+        self.train_fraction = self.train_percent / 100.0
+        self.stratify = False
+
+        for key in ("train_name", "eval_name", "train_fraction", "stratify"):
+            if key in sp:
+                sys.exit("%s: [split] %s does not apply to method = "
+                         "\"subsetSplit\"; it fixes the names train/test and "
+                         "takes train_percent" % (name, key))
+        self.splits = ["train", "test"]
+        self.split_files = {}
+        self.train_split = "train"
+        self.meta["eval_split"] = "test"
+
+    @property
+    def pooled(self):
+        """True when the partition is drawn after descriptor generation.
+
+        curate and descriptors then work over one pooled bucket (POOL), since
+        there is nothing to split by yet, and assemble draws the partition.
+        """
+        return self.derived_split and self.split_method == "subsetSplit"
+
+    @property
+    def stage_splits(self):
+        """The buckets curate and descriptors run over."""
+        return [POOL] if self.pooled else self.splits
+
     def _init_declared(self):
         """[splits] -- the dataset's own partition, used as given."""
         name = self.name
+        self.split_method = None
         self.splits = list(self.meta["splits"])           # declaration order
         self.split_files = dict(self.meta["splits"])
         self.train_split = self.meta.get("train_split", self.splits[0])
@@ -472,10 +539,21 @@ def write_run_toml(run, stage):
              'code_sha = "%s"' % git_sha(),
              'python = "%s"' % sys.version.split()[0],
              ""]
-    if run.ds.derived_split:
+    if run.ds.pooled:
+        lines += ["[split]",
+                  '# pipeline/subsetSplit.py over the descriptor tables, as the',
+                  '# pre-port runs drew it: AMP table then decoy, py2 shuffle',
+                  'method = "subsetSplit"',
+                  'source = "%s"' % run.ds.source_file,
+                  "train_percent = %d" % run.ds.train_percent,
+                  "seed = %d" % run.ds.split_seed,
+                  "stratify = false",
+                  ""]
+    elif run.ds.derived_split:
         # a partition drawn here is only reproducible if its terms are recorded
         lines += ["[split]",
                   '# drawn by tools/run.py from one labeled file, before curation',
+                  'method = "stratified"',
                   'source = "%s"' % run.ds.source_file,
                   "train_fraction = %g" % run.ds.train_fraction,
                   "seed = %d" % run.ds.split_seed,
@@ -497,7 +575,12 @@ def write_run_toml(run, stage):
 
 def stage_curate(run, force=False):
     ds = run.ds
-    if ds.derived_split:
+    if ds.pooled:
+        # the partition comes later, from subsetSplit.py in the assemble stage
+        splits = {POOL: load_rows(ds.source_path)}
+        print("  %s: %d rows, pooled; %s draws the partition in assemble"
+              % (rel(ds.source_path), len(splits[POOL]), "subsetSplit.py"))
+    elif ds.derived_split:
         source = load_rows(ds.source_path)
         splits = draw_partition(ds, source)
         print("  %s: %d rows -> %s (seed %d, train_fraction %g%s)"
@@ -563,7 +646,7 @@ def stage_curate(run, force=False):
 
     _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq)
 
-    for name in ds.splits:
+    for name in ds.stage_splits:
         lines = ["id,label,sequence"]
         lines += ["%s,%s,%s" % (r["id"], r["label"], r["sequence"]) for r in kept[name]]
         write_if_changed(run.curated_file(name), "\n".join(lines) + "\n")
@@ -583,10 +666,11 @@ def stage_curate(run, force=False):
                   % (rel(run.seq_file(name, tag)), len(rows),
                      "" if changed else "  (unchanged)"))
 
-    total = sum(len(removed[n]) for n in ds.splits)
+    total = sum(len(removed[n]) for n in ds.stage_splits)
     if ds.curate_against:
         print("  removed %d rows in total: %s"
-              % (total, ", ".join("%d from %s" % (len(removed[n]), n) for n in ds.splits)))
+              % (total, ", ".join("%d from %s" % (len(removed[n]), n)
+                                  for n in ds.stage_splits)))
     else:
         print("  no holdout set for this dataset; removed %d undescribable rows" % total)
     write_run_toml(run, "curate")
@@ -604,7 +688,14 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
       % (ds.name, run.config_name))
     w("")
     w("Sources")
-    if ds.derived_split:
+    if ds.pooled:
+        w("  %-11s %s" % ("data", rel(ds.source_path)))
+        w("  %-11s pipeline/subsetSplit.py, %d%% train, seed %d, over the"
+          % ("partition", ds.train_percent, ds.split_seed))
+        w("  %-11s descriptor tables in the assemble stage -- not stratified"
+          % "")
+        w("  %-11s %s" % ("parts", ", ".join(ds.splits)))
+    elif ds.derived_split:
         w("  %-11s %s" % ("data", rel(ds.source_path)))
         w("  %-11s drawn from it before curation: %g / %g, seed %d%s"
           % ("partition", ds.train_fraction, 1 - ds.train_fraction,
@@ -661,7 +752,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
         w("")
 
     kinds = ("exact", "fragment", "variant", "undescribable")
-    for name in ds.splits:
+    for name in ds.stage_splits:
         rows = splits[name]
         w("")
         w("")
@@ -698,7 +789,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
     w("")
     w("  %-12s %6s %7s %9s %8s %14s %7s"
       % ("split", "in", "exact", "fragment", "variant", "undescribable", "kept"))
-    for name in ds.splits:
+    for name in ds.stage_splits:
         c = collections.Counter(r["_kind"] for r in removed[name])
         w("  %-12s %6d %7d %9d %8d %14d %7d"
           % (name, len(splits[name]), c["exact"], c["fragment"], c["variant"],
@@ -708,17 +799,17 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
     w("OTHER CHECKS ON THE CURATED SPLITS")
     w("==================================")
     w("")
-    for name in ds.splits:
+    for name in ds.stage_splits:
         counts = collections.Counter(r["sequence"] for r in kept[name])
         dups = {k: v for k, v in counts.items() if v > 1}
         w("  duplicate sequences within %-11s : %d" % (name, len(dups)))
-    for i, a in enumerate(ds.splits):
-        for b in ds.splits[i + 1:]:
+    for i, a in enumerate(ds.stage_splits):
+        for b in ds.stage_splits[i + 1:]:
             sa = {r["sequence"] for r in kept[a]}
             shared = [r["id"] for r in kept[b] if r["sequence"] in sa]
             w("  sequences shared by %-11s and %-11s : %d%s"
               % (a, b, len(shared), (" (" + ", ".join(shared[:6]) + ")") if shared else ""))
-    for name in ds.splits:
+    for name in ds.stage_splits:
         lens = sorted(len(r["sequence"]) for r in kept[name])
         if lens:
             w("  %-11s length min/median/max        : %d / %d / %d"
@@ -736,7 +827,7 @@ def _write_curation_report(run, splits, removed, kept, holdout, holdout_by_seq):
 # =========================================================================
 
 def stage_descriptors(run, force=False):
-    for split in run.ds.splits:
+    for split in run.ds.stage_splits:
         for tag, _, _ in CLASSES:
             seqs = run.seq_file(split, tag)
             if not os.path.exists(seqs):
@@ -794,6 +885,9 @@ def stage_assemble(run, force=False):
     CSV's order makes a run a function of the dataset file, and lets
     published_286 reproduce the published folds.
     """
+    if run.ds.pooled:
+        return _assemble_subset_split(run)
+
     header = None
     for split in run.ds.splits:
         out_rows, counts = [], {}
@@ -847,6 +941,51 @@ def stage_assemble(run, force=False):
         print("  %-54s %4d rows (%d AMP / %d decoy), %d descriptors"
               % (rel(path), len(out_rows), counts.get("AMP", 0),
                  counts.get("decoy", 0), len(header) - 1))
+    write_run_toml(run, "assemble")
+
+
+def _assemble_subset_split(run):
+    """Draw the partition with pipeline/subsetSplit.py, as the old runs did.
+
+    The script is called exactly as the original runbook and the pre-port
+    shell scripts called it:
+
+        subsetSplit.py <seed> <percent> descriptors_AMP.csv 1 descriptors_decoy.csv -1
+
+    AMP table first, decoy table second, because the shuffle runs over the two
+    concatenated in that order -- swapping them is a different partition. The
+    script writes data_TRAIN.csv and data_TEST.csv into the working directory,
+    which is where assembled/ wants them, and data_ALL.csv alongside.
+
+    Responses are written as "1"/"-1" rather than the "+1"/"-1" the other
+    assemble path uses, because that is what the old runs passed. Nothing reads
+    them as strings: filter_L1SVC.py and linearSVC.py both int() the column.
+    """
+    ds = run.ds
+    srcs = []
+    for tag, _, _ in CLASSES:
+        path = run.desc_file(POOL, tag)
+        if not os.path.exists(path):
+            sys.exit("missing %s -- run the descriptors stage first" % rel(path))
+        local = "descriptors_%s.csv" % tag
+        shutil.copyfile(path, os.path.join(run.assembled, local))
+        srcs.append(local)
+
+    args = [ds.split_seed, ds.train_percent,
+            srcs[0], "1",          # AMP    -> response +1
+            srcs[1], "-1"]         # decoy  -> response -1
+    run_script("subsetSplit.py", args, cwd=run.assembled, log="subsetSplit.log")
+
+    for split in ds.splits:
+        path = run.assembled_file(split)
+        if not os.path.exists(path):
+            sys.exit("subsetSplit.py produced no %s in %s"
+                     % (os.path.basename(path), rel(run.assembled)))
+        rows = read_csv(path)
+        body = [r for r in rows[1:] if r]
+        pos = sum(1 for r in body if int(r[2]) > 0)
+        print("  %-54s %4d rows (%d AMP / %d decoy), %d descriptors"
+              % (rel(path), len(body), pos, len(body) - pos, len(rows[0]) - 3))
     write_run_toml(run, "assemble")
 
 
@@ -1007,7 +1146,7 @@ def stage_report(run, force=False):
         sys.exit("missing %s -- run the assemble stage first" % rel(train_path))
     train_rows = read_csv(train_path)
     n_train = len(train_rows) - 1
-    n_pos = sum(1 for r in train_rows[1:] if r[2] == "+1")
+    n_pos = sum(1 for r in train_rows[1:] if r and int(r[2]) > 0)
     n_desc_in = len(train_rows[0]) - 3
     log = os.path.join(run.filter, "filter.log")
 
@@ -1026,7 +1165,15 @@ def stage_report(run, force=False):
     w("    run        %s" % rel(run.dir))
     w("")
     w("```")
-    if ds.derived_split:
+    if ds.pooled:
+        w("Partition  pipeline/subsetSplit.py over the descriptor tables:")
+        w("           %d%% train, seed %d, NOT stratified -- the legacy draw,"
+          % (ds.train_percent, ds.split_seed))
+        w("           so this run is comparable with a pre-port run of %s"
+          % ds.source_file)
+        w("Training   the 'train' part: %d sequences (%d AMP / %d decoy),"
+          % (n_train, n_pos, n_train - n_pos))
+    elif ds.derived_split:
         w("Partition  drawn here from %s: %g train / %g %s,"
           % (ds.source_file, ds.train_fraction, 1 - ds.train_fraction,
              ds.eval_split))
