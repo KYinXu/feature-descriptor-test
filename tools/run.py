@@ -1081,13 +1081,30 @@ def stage_model(run, force=False):
 
 
 def read_metrics(vdir):
-    """(accuracy, MCC) at the threshold where accuracy peaks.
+    """(accuracy, MCC) at threshold 0 -- the classifier's own decision boundary.
 
-    linearSVC.py sweeps 101 thresholds and writes a row per threshold. The pair
-    reported here is the one the paper quotes: both metrics AT THE SAME
-    operating point, not each one's own maximum. MCC is NaN at thresholds where
-    a confusion-matrix row or column is empty, so those rows are skipped --
-    taking a plain max() over the column yields nan.
+    linearSVC.py sweeps 101 thresholds and writes a row per threshold. Threshold
+    0 is row 51, the midpoint of the sweep: it is where `score >= 0` decides the
+    class, so it is what svc.predict() returns and what the `prediction` column
+    of sorted_test_instances.csv holds. Both metrics come from that ONE row, so
+    they share an operating point rather than each being its own maximum.
+
+    This is the PNAS 2016 convention. SI Table S3 gives the 12-descriptor
+    linear model as accuracy 0.919 / MCC 0.837, which is this repo's
+    published_286 intersect_noflip at threshold 0 (0.9186 / 0.8374, TP 39 FP 3
+    TN 40 FN 4). SI Table S8 confirms the cutoff is untuned: a control peptide
+    at sigma = -0.06 is still reported as negatively classified. The paper
+    sweeps the threshold only to draw the ROC and PR curves of Figure S2.
+
+    Reporting the peak-accuracy row instead would be selecting the operating
+    point on the held-out split itself, which inflates the score (by up to 0.023
+    accuracy / 0.049 MCC across the runs in this repo) and makes the number
+    incomparable with the Python 2 pipeline's model_metrics_*.csv, which counts
+    the `prediction` column and is therefore at threshold 0 too.
+
+    MCC is NaN at thresholds where a confusion-matrix row or column is empty.
+    Threshold 0 is interior to the sweep so it is normally defined, but it is
+    checked rather than assumed.
 
     Column names are matched on a substring: linearSVC.py spells them out, e.g.
     "Matthews correlation coefficient (MCC)".
@@ -1109,7 +1126,8 @@ def read_metrics(vdir):
         return None
 
     i_acc, i_mcc = column("accuracy"), column("MCC")
-    if i_acc is None:
+    i_thr = column("threshold")
+    if i_acc is None or i_thr is None:
         return (None, None)
 
     def num(row, i):
@@ -1120,18 +1138,19 @@ def read_metrics(vdir):
         except ValueError:
             return float("nan")
 
-    usable = [r for r in rows[1:] if r and not math.isnan(num(r, i_acc))]
+    usable = [r for r in rows[1:]
+              if r and not math.isnan(num(r, i_acc)) and not math.isnan(num(r, i_thr))]
     if not usable:
         return (None, None)
-    best = max(usable, key=lambda r: num(r, i_acc))
-    mcc = num(best, i_mcc)
-    return (num(best, i_acc), None if math.isnan(mcc) else mcc)
+    at_zero = min(usable, key=lambda r: abs(num(r, i_thr)))
+    mcc = num(at_zero, i_mcc)
+    return (num(at_zero, i_acc), None if math.isnan(mcc) else mcc)
 
 
 def fmt_metrics(acc, mcc):
     if acc is None:
         return "no threshold_metrics.csv"
-    return "accuracy %.6f, MCC %s  (at peak-accuracy threshold)" % (
+    return "accuracy %.6f, MCC %s  (at threshold 0)" % (
         acc, "%.6f" % mcc if mcc is not None else "n/a")
 
 
@@ -1194,6 +1213,10 @@ def stage_report(run, force=False):
         w("Held out   %s -- the filter never sees %s"
           % (", ".join(ds.held_out), "it" if len(ds.held_out) == 1 else "them"))
         w("Scored on  %s" % ds.eval_split)
+        w("Metrics    accuracy reported at threshold 0 (SVC decision boundary),")
+        w("           the convention of the PNAS 2016 paper and of the Python 2")
+        w("           pipeline's model_metrics_*.csv. The full 101-threshold")
+        w("           sweep is in each variant's threshold_metrics.csv.")
     w("Filter     pipeline/filter_L1SVC.py, config %s:" % run.config_name)
     f = run.cfg["filter"]
     w("           seed=%s alpha_MWU=%s rho_crit=%s tol=%s maxIter=%s"
@@ -1219,7 +1242,7 @@ def stage_report(run, force=False):
     w("")
     w("%d descriptors in." % n_desc_in)
     w("")
-    w("| variant | kept | held-out score | meaning |")
+    w("| variant | kept | held-out score (threshold 0) | meaning |")
     w("|---|---:|---|---|")
     for v, names, _, _ in present:
         acc, mcc = read_metrics(os.path.join(run.model, v))

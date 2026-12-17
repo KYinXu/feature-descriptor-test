@@ -1,0 +1,24 @@
+# retrain_1011_archivesplit: the archived Python 2.7 partition, supplied as data rather than
+# redrawn. train.csv / test.csv hold exactly the rows that run used, so no
+# shuffle, seed or Python version has to be reproduced to land on them.
+#
+# ROW ORDER IS the archive's, taken straight from data_TRAIN.csv /
+# data_TEST.csv, so the CV folds should match too.
+name = "retrain_1011_archivesplit"
+train_split = "train"
+eval_split = "test"
+
+[splits]
+train = "train.csv"
+test = "test.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+curate_against = ""
+
+[meta]
+source = "datasets/retrain_1011/data.csv, partitioned as the pre-port run did"
+split_by = "results/2026-12-08_with_originals/A_1011x1011/3_split/data_{TRAIN,TEST}.csv"
+provenance = "provenance/ holds the original seqs_*.txt this run read"

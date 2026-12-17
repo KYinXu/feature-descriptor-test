@@ -1,0 +1,27 @@
+# retrain_947_archivesplit: the archived Python 2.7 partition, supplied as data rather than
+# redrawn. train.csv / test.csv hold exactly the rows that run used, so no
+# shuffle, seed or Python version has to be reproduced to land on them.
+#
+# ROW ORDER IS NOT the archive's. The 2026-12-01 run's 3_split/ was
+# overwritten; only test MEMBERSHIP survives, via sorted_test_instances.csv,
+# which is sorted by distance to margin. Rows here follow data.csv order.
+# filter_L1SVC.py draws CV folds over the rows as ordered, so selection may
+# still differ from the archive even though the peptides are right.
+name = "retrain_947_archivesplit"
+train_split = "train"
+eval_split = "test"
+
+[splits]
+train = "train.csv"
+test = "test.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+curate_against = ""
+
+[meta]
+source = "datasets/retrain_947/data.csv, partitioned as the pre-port run did"
+split_by = "membership recovered from results/COMPILED/03_training_results/run1/intersect_noflip/sorted_test_instances.csv"
+provenance = "provenance/ holds the original seqs_*.txt this run read"

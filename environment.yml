@@ -1,20 +1,35 @@
-# Conda environment for the Python 3 port of the descriptor stage.
+# Conda environment for the Python 3 port.
 #
 #   conda env create -f environment.yml
 #   conda activate amps-py3
-#   cd 2_descriptors && python validate_port.py --n 20
+#   python tools/validate_port.py        # stage 2, the descriptor generators
+#   python tools/validate_pipeline.py    # stages 3-6a
 #
-# Stage 2 (descriptor generation) needs only python + numpy and is fully
-# ported. scikit-learn/scipy/matplotlib are here for stages 3-7, which are
-# still Python 2 and additionally use APIs removed from modern scikit-learn
-# (sklearn.externals.joblib, sklearn.cross_validation, sklearn.grid_search).
+# Stages 2 through 7 are ported; no Python 2 is needed. Only the unported
+# legacy/ stages (the sequence generators and the MATLAB) still require it.
+#
+# WHY THE NUMERIC STACK IS PINNED
+#
+# filter_L1SVC.py selects descriptors by which L1 coefficients land at
+# EXACTLY zero. That is a property of liblinear's convergence path, and it
+# moves between scikit-learn releases: a coefficient that is 0.0 in one
+# version and 1e-17 in the next flips its descriptor in or out of
+# union_noflip, and from there through union_noflip_dummythresh and
+# intersect_noflip. filterOnly is unaffected -- it applies no L1 sparsity.
+#
+# So an unpinned scikit-learn makes descriptor selection irreproducible
+# between installs, which is the one thing this repository exists to record.
+# These three versions produced every run currently under runs/.
+#
+# pandas and matplotlib are reporting and plotting only; they touch no
+# number that reaches a result, so they stay unpinned.
 name: amps-py3
 channels:
   - conda-forge
 dependencies:
   - python=3.11
-  - numpy
-  - scipy
-  - scikit-learn
+  - numpy=2.4.6
+  - scipy=1.17.1
+  - scikit-learn=1.9.1
   - pandas
   - matplotlib
