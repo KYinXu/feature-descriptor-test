@@ -1158,6 +1158,49 @@ def fmt_metrics(acc, mcc):
 # stage 6: report
 # =========================================================================
 
+# the variant whose weights descriptors_weights.csv reports: the published model
+WEIGHTS_VARIANT = "intersect_noflip"
+
+
+def write_descriptors_weights(run_dir, variant=WEIGHTS_VARIANT):
+    """Write descriptors_weights.csv: the selected descriptors and their weights.
+
+    model/<variant>/training_weights.csv is the shape linearSVC.py has always
+    written, and the shape legacy/1001_pareto/*.m reads positionally: two rows,
+    names then coefficients.  That file is left exactly as it is.  This writes
+    the same numbers as two columns at the run root --
+
+        descriptor,weight
+        netCharge,1.034444483099557
+        tau4_GRAR740104,-0.5077628238386062
+
+    -- ordered by |weight| descending, so the weights can be joined against
+    features/<variant>.csv and selected_features.csv on `descriptor`.
+
+    The weights are the refit over the whole training set at the MODEL stage's
+    optimal C, which is not the filter stage's C, and the signs are relative to
+    the Z-scored descriptor: comparable within a run, not across runs.
+
+    Returns the path written, or None when the model stage has not run.
+    """
+    src_path = os.path.join(run_dir, "model", variant, "training_weights.csv")
+    if not os.path.exists(src_path):
+        return None
+    got = read_csv(src_path)
+    if len(got) < 2 or not got[0]:
+        return None
+    names, weights = got[0], [float(x) for x in got[1]]
+    if len(names) != len(weights):
+        sys.exit("%s: %d names but %d weights"
+                 % (rel(src_path), len(names), len(weights)))
+    path = os.path.join(run_dir, "descriptors_weights.csv")
+    with open(path, "w", newline="") as fh:
+        out = csv.writer(fh)
+        out.writerow(("descriptor", "weight"))
+        out.writerows(sorted(zip(names, weights), key=lambda nw: -abs(nw[1])))
+    return path
+
+
 def stage_report(run, force=False):
     ds = run.ds
     train_path = run.assembled_file(ds.train_split)
@@ -1363,6 +1406,11 @@ def stage_report(run, force=False):
     print("  %d descriptors in" % n_desc_in)
     for v, names, _, _ in present:
         print("  %-26s %5d kept" % (v, len(names)))
+    wpath = write_descriptors_weights(run.dir)
+    if wpath is not None:
+        print("  %-54s %d weights (%s)"
+              % (rel(wpath), len(read_csv(wpath)) - 1, WEIGHTS_VARIANT))
+
     write_run_toml(run, "report")
 
 
