@@ -22,7 +22,10 @@
 # These three versions produced every run currently under runs/.
 #
 # pandas and matplotlib are reporting and plotting only; they touch no
-# number that reaches a result, so they stay unpinned.
+# number that reaches a result, so they stay unpinned. jupyter is for
+# notebooks/ and reaches no result either; it is listed last so a solver
+# conflict over it is obvious. Nothing in pipeline/ or tools/ imports it,
+# so dropping the line still leaves a working pipeline environment.
 name: amps-py3
 channels:
   - conda-forge
@@ -33,3 +36,4 @@ dependencies:
   - scikit-learn=1.9.1
   - pandas
   - matplotlib
+  - jupyter
