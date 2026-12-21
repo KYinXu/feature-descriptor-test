@@ -9,7 +9,7 @@ written to at runtime.**
 | `descripGen_12.py` | 2 | + output folder | `descriptors.csv` (the published 12) |
 | `descripGen_14.py`, `descripGen_15.py` | 2 | variants, 14 and 15 descriptors | |
 | `subsetSplit.py` | 3 | seed, % train, descriptor tables + responses | `data_{ALL,TRAIN,TEST}.csv` |
-| `filter_L1SVC.py` | 4 | `data_TRAIN.csv` + 12 parameters | `Z_score_mean_std__<variant>.csv`, `data_TRAIN_FILTERandZ__<variant>.csv`, `CValGridSearch.csv` |
+| `filter_L1SVC.py` | 4 | `data_TRAIN.csv` + 12 parameters, optionally 13 | `Z_score_mean_std__<variant>.csv`, `data_TRAIN_FILTERandZ__<variant>.csv`, `CValGridSearch.csv` |
 | `applyFilter.py` | 5 | a data file, a Z-score file | `<stem>_appliedFILTERandZ.csv` |
 | `linearSVC.py` | 6a | train file, test file + 9 parameters | `svc.pkl`, `training_weights.csv`, `sorted_test_instances.csv`, `threshold_metrics.csv`, figures |
 | `predictSVC.py` | 7 | descriptors, Z-score file, `svc.pkl` | `descriptors_PREDICTIONS.csv` |
@@ -29,6 +29,16 @@ would mean editing code whose numerics are verified against the published run.
 **`Cmin`/`Cmax` are literal C values**, despite the docstrings saying
 `log10(C)`. The code does `np.logspace(log10(Cmin), log10(Cmax), nC)`, so
 `1E-3 1E1` means the range 10⁻³ to 10¹.
+
+**`filter_L1SVC.py` takes one optional 13th parameter, `seTol`**, and is the
+only script here that has gained an argument since the port. Omitted — as
+`tools/validate_pipeline.py` omits it — it defaults to `0.0`, which is the
+published behaviour exactly: C is the `argmax` of mean CV accuracy, then refined
+by Powell. Above `0.0` it switches to the one-standard-error rule and skips the
+Powell refinement, which would otherwise walk C back to the accuracy peak and
+undo the rule. See "How the filter chooses C" in the root README. The argument
+is last and optional precisely so every pre-existing invocation still produces
+the published numbers.
 
 ## propy
 

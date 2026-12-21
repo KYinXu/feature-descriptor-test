@@ -106,8 +106,11 @@ PUBLISHED_12 = ["netCharge", "FC", "LW", "DP", "NK", "AE", "pcMK",
                 "QSO50_GRAR740104", "QSO29_GRAR740104"]
 
 # argv order of the two pipeline scripts that take a parameter set
+# seTol is last because filter_L1SVC.py takes it as an optional trailing arg:
+# a config without it still produces the published invocation.
 FILTER_ARGS = ("seed", "alpha_MWU", "rho_crit", "svc_tol", "svc_maxIter", "n_CV",
-               "CVTestFraction", "Cmin", "Cmax", "nC", "optFtol", "nDummy")
+               "CVTestFraction", "Cmin", "Cmax", "nC", "optFtol", "nDummy",
+               "seTol")
 MODEL_ARGS = ("seed", "svc_tol", "svc_maxIter", "n_CV", "CVTestFraction",
               "Cmin", "Cmax", "nC", "optFtol")
 

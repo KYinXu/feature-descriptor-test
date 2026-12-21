@@ -1,0 +1,57 @@
+# onese-params: published-params with ONE change in kind -- how C is chosen in
+# the filter stage.
+#
+# published-params takes C = argmax of mean CV accuracy. L1 support grows
+# steeply with C while accuracy plateaus, so argmax lands wherever fold noise
+# puts it inside the plateau, and the plateau extends toward large C. Measured
+# on this data that is ~160 of 1350 descriptors selected per fold, most of them
+# marginal -- and two partitions of the same peptides then agree on only a
+# third of the selected set (Jaccard 0.327 for 947, 0.487 for 1011).
+#
+# This config applies the one-standard-error rule instead: among the grid
+# points whose mean CV accuracy is within one standard error of the best, take
+# the most regularized. Everything else -- seeds, folds, prefilter thresholds,
+# the model stage -- is identical to published-params, so a run under this
+# config differs from its published-params twin only by the C rule.
+#
+# Two consequences of turning seTol on, both handled here:
+#   - Powell refinement is SKIPPED (filter_L1SVC.py does this automatically).
+#     objFun maximizes CV accuracy, so refining from the rule's C would walk
+#     straight back to the peak and undo the tie-break.
+#   - The grid therefore sets the resolution, so nC is raised from 15 to 40.
+#     At nC = 15 over four decades consecutive C values differ by a factor of
+#     1.93 -- the step from 82 to 155 descriptors in one grid point -- and the
+#     rule has nowhere to land between them. At nC = 40 the factor is 1.27.
+
+[filter]
+seed = 200184
+alpha_MWU = 1.0
+rho_crit = 0.95
+svc_tol = "1E-4"
+svc_maxIter = "1E6"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-3"
+Cmax = "1E1"
+# raised from published-params' 15: with Powell off, the grid is the resolution
+nC = 40
+# unused while seTol > 0 (Powell does not run), kept so the config is complete
+optFtol = "1E-2"
+nDummy = 10
+# the one substantive change: 1 standard error of tolerance, where the standard
+# error is std/sqrt(n_CV). The n_CV resamples overlap, so that understates the
+# true error and this is a tight band; seTol = sqrt(15) = 3.873 would recover
+# the full across-fold SD.
+seTol = 1.0
+
+[model]
+# identical to published-params
+seed = 200184
+svc_tol = "1E-4"
+svc_maxIter = "1E7"
+n_CV = 15
+CVTestFraction = 0.2
+Cmin = "1E-4"
+Cmax = "1E3"
+nC = 20
+optFtol = "1E-2"

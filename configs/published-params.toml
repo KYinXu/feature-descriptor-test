@@ -18,6 +18,10 @@ Cmax = "1E1"
 nC = 15
 optFtol = "1E-2"
 nDummy = 10
+# 0 = the published rule: C is argmax of mean CV accuracy, then Powell-refined.
+# Anything >0 switches to the one-standard-error rule (see configs/onese-params.toml).
+# Leave this at 0: it is what makes this config reproduce the paper.
+seTol = 0.0
 
 [model]
 seed = 200184

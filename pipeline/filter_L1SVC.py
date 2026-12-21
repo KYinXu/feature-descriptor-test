@@ -133,8 +133,60 @@ def _usage():
 	print("       <nC>               = # C values to consider on a log scale between C_min and C_max")
 	print("       <optFtol>          = tolerance in CV accuracy for optimization of L1-SVC C value")
 	print("       <nDummy>           = # dummy Gaussian distributed descriptors with which to dope descriptor matrix to test for probability of selecting features by chance ")
+	print("       <seTol>            = OPTIONAL, default 0. standard errors of tolerance when picking C: 0 = published behaviour (argmax of CV accuracy); >0 = take the most regularized C within seTol standard errors of the peak")
 	
 	
+def _select_C(C_array, cv_mean, cv_std, nnz_mean, n_CV, seTol):
+	"""Pick C from the grid: the accuracy peak, or the one-standard-error rule.
+
+	seTol = 0 reproduces the published behaviour exactly -- argmax of mean CV
+	accuracy, which expresses no preference between statistically tied grid
+	points.
+
+	seTol > 0 applies the one-standard-error rule (Breiman, Friedman, Olshen &
+	Stone 1984; glmnet's lambda.1se): among every C whose mean CV accuracy is
+	within seTol standard errors of the best, take the SMALLEST -- the most
+	regularized model the cross-validation cannot distinguish from the peak.
+
+	Why it matters here: L1 support grows steeply with C while CV accuracy
+	plateaus, so argmax lands wherever fold noise puts it within the plateau,
+	and the plateau extends toward large C. That biases selection toward the
+	over-parameterized end -- measured on this data, ~160 of 1350 descriptors
+	per fold, most of them marginal, which is why two partitions of the same
+	peptides agree on only a third of the selected set. The tie-break is what
+	makes selection reproducible.
+
+	The standard error is std/sqrt(n_CV). NOTE the n_CV resamples OVERLAP --
+	they are StratifiedShuffleSplit draws, not a partition -- so they are
+	positively correlated and std/sqrt(n_CV) understates the true error. seTol
+	= 1 is therefore a tight band; seTol = sqrt(n_CV) recovers the full
+	across-fold SD.
+	"""
+	i_peak = int(np.argmax(cv_mean))
+	if seTol <= 0.0:
+		return C_array[i_peak]
+
+	se = cv_std[i_peak] / math.sqrt(n_CV)
+	floor = cv_mean[i_peak] - seTol * se
+	ok = np.where(cv_mean >= floor)[0]
+	i = int(ok[np.argmin(C_array[ok])])
+
+	print("")
+	print(("       %g-SE rule: peak CV accuracy %.4f +/- %.4f (SE %.4f) at C = %.4e, %.1f descriptors/fold"
+	       % (seTol, cv_mean[i_peak], cv_std[i_peak], se, C_array[i_peak], nnz_mean[i_peak])))
+	print(("                  %d of %d grid points lie within %g SE (CV accuracy >= %.4f)"
+	       % (len(ok), len(C_array), seTol, floor)))
+	print(("                  most regularized of those: C = %.4e, CV accuracy %.4f, %.1f descriptors/fold"
+	       % (C_array[i], cv_mean[i], nnz_mean[i])))
+	print(("                  cost of the tie-break: %.4f CV accuracy for %.1f fewer descriptors/fold"
+	       % (cv_mean[i_peak] - cv_mean[i], nnz_mean[i_peak] - nnz_mean[i])))
+	if i == i_peak:
+		print("                  (the peak is already the most regularized point in band;")
+		print("                   raise nC for a finer grid, or seTol for a wider band)")
+	print("")
+	return C_array[i]
+
+
 def objFun(log10_C,svc,crossVal,data_desc,data_resp):
 	# python 3 port: modern scipy.optimize passes x as a 1-element ndarray,
 	# where math.pow() demands a scalar (older scipy handed over a float).
@@ -176,7 +228,7 @@ def union(a, b):
 ## main
 
 # reading args and error checking
-if len(sys.argv) != 14:
+if len(sys.argv) not in (14, 15):
 	_usage()
 	sys.exit(-1)
 
@@ -193,6 +245,8 @@ Cmax = float(sys.argv[10])
 nC = int(sys.argv[11])
 optFtol = float(sys.argv[12])
 nDummy = int(sys.argv[13])
+# optional trailing arg; absent means 0.0, i.e. the published argmax behaviour
+seTol = float(sys.argv[14]) if len(sys.argv) == 15 else 0.0
 
 
 
@@ -567,14 +621,14 @@ elif fitMode == "manual":
 		
 		print(("       C = %.2e, training subset accuracy = %.2e +/- %.2e, CV subset accuracy = %.2e +/- %.2e" % (C_val, scores_mean[-1], scores_std[-1], scores_CV_mean[-1], scores_CV_std[-1])))
 	
-	C_gsOpt = C_array[np.argmax(scores_CV_mean)]
-	
 	scores_mean = np.array(scores_mean)
 	scores_std = np.array(scores_std)
 	scores_CV_mean = np.array(scores_CV_mean)
 	scores_CV_std = np.array(scores_CV_std)
 	nnz_mean = np.array(nnz_mean)
 	nnz_std = np.array(nnz_std)
+	
+	C_gsOpt = _select_C(C_array, scores_CV_mean, scores_CV_std, nnz_mean, n_CV, seTol)
 	
 	plt.figure(1, figsize=(10, 8))
 	plt.clf()
@@ -655,24 +709,43 @@ print("")
 
 
 # (6) Optimizing L1-SVC C value initializing from best grid search result
-print(("  (6) Optimizing L1-SVC C value initializing from best grid search result C = %e..." % (C_gsOpt)))
+if seTol > 0.0:
 
-svc.set_params(C=C_gsOpt)
+	# Powell MUST NOT run when the 1-SE rule chose C. objFun maximizes CV
+	# accuracy, so refining from the rule's C walks straight back toward the
+	# peak and undoes the parsimony tie-break -- the grid search and the
+	# refinement would be optimizing different things. With the rule active,
+	# the grid's resolution (nC) takes the place of continuous refinement, so
+	# nC should be raised: at nC = 15 over four decades consecutive C values
+	# differ by a factor of 1.93, which the rule cannot land between.
+	C_opt = C_gsOpt
+	print(("  (6) Skipping Powell refinement: C is fixed by the %g-SE rule at C = %e" % (seTol, C_opt)))
+	print("       (refining on CV accuracy would undo the rule; nC sets the resolution instead)")
+	# same wording the Powell branch uses, so tools/run.py's log grep for
+	# "identified C_opt" reports a value either way
+	print(("      Numerical optimization identified C_opt = %e " % (C_opt)))
+	print("")
 
-print(("       Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol))) 
+else:
 
-optResult = scipy.optimize.minimize(objFun, math.log(C_gsOpt,10), args=(svc,crossVal,data_desc,data_resp), method='Powell', options={'ftol': optFtol, 'disp': False})
-if optResult.success == False:
-	print(optResult)
-	print("ERROR: Optimization of L1-SVC C value failed; aborting.")
-	sys.exit()
+	print(("  (6) Optimizing L1-SVC C value initializing from best grid search result C = %e..." % (C_gsOpt)))
 
-print("       Optimization complete")
+	svc.set_params(C=C_gsOpt)
 
-C_opt = math.pow(10,float(np.ravel(optResult.x)[0]))
+	print(("       Performing optimization of log10(C) to tolerance in CV accuracy of %.2e..." % (optFtol))) 
 
-print(("      Numerical optimization identified C_opt = %e " % (C_opt)))
-print("")
+	optResult = scipy.optimize.minimize(objFun, math.log(C_gsOpt,10), args=(svc,crossVal,data_desc,data_resp), method='Powell', options={'ftol': optFtol, 'disp': False})
+	if optResult.success == False:
+		print(optResult)
+		print("ERROR: Optimization of L1-SVC C value failed; aborting.")
+		sys.exit()
+
+	print("       Optimization complete")
+
+	C_opt = math.pow(10,float(np.ravel(optResult.x)[0]))
+
+	print(("      Numerical optimization identified C_opt = %e " % (C_opt)))
+	print("")
 
 
 

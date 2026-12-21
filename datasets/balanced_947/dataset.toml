@@ -1,0 +1,39 @@
+# balanced_947: the balanced AMP/decoy set, supplied already partitioned.
+#
+# The partition is NOT redrawn here. It is the one tools/run.py drew on
+# 2026-12-17 from provenance/947x947data.csv with method = "stratified",
+# train_fraction = 0.85, seed = 200184 -- the draw that produced
+# runs/balanced_947__published-params. Declaring it as [splits] pins those
+# rows so the partition no longer depends on reproducing Python's
+# random.Random() shuffle.
+#
+# Verified on 2026-12-21: each split here is the superset, in order, of that
+# run's curation/<split>_curated.csv.
+#
+# ROW ORDER FOLLOWS provenance/947x947data.csv, which is the order
+# draw_partition() emitted and therefore the order the published run's CV folds
+# were drawn over. filter_L1SVC.py folds over the rows as ordered, so reordering
+# these files changes which descriptors are selected.
+name = "balanced_947"
+train_split = "train"
+eval_split = "validation"
+curate_against = "_holdout/sanity_test.csv"
+
+[splits]
+train = "train.csv"
+validation = "validation.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+[meta]
+source = "provenance/947x947data.csv (947 AMP + 947 decoy)"
+split_by = "tools/run.py draw_partition(), stratified 85/15, seed 200184"
+notes = """
+The source file was previously untracked and lived only outside the repo, so
+these runs could not be regenerated from a clone. It is committed under
+provenance/ beside the split it produced.
+
+Curation removes the sanity-probe overlaps the source still carries.
+"""

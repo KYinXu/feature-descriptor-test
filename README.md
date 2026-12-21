@@ -92,8 +92,25 @@ full.
 | dataset | rows | partition | curated against holdout |
 |---|---:|---|---|
 | `published_286` | 572 | its own, the published one | no — see below |
+| `balanced_947` | 1894 | 85/15 stratified, seed 200184, now pinned as rows | yes |
+| `balanced_1011` | 2022 | 85/15 stratified, seed 200184, now pinned as rows | yes |
+| `retrain_947_archivesplit` | 1894 | the archived Python 2.7 partition | no |
+| `retrain_1011_archivesplit` | 2022 | the archived Python 2.7 partition | no |
 | `expanded_alpha_only` | 2957 | its own | yes |
 | `expanded_combined` | 3332 | its own, 3-way | yes |
+
+`balanced_947` and `retrain_947_archivesplit` are the **same 1894 peptides under
+two different partitions**, and likewise for the 1011 pair. That is deliberate:
+it is the comparison that isolates how much a result depends on which rows
+landed in training. They are not interchangeable, though — the `retrain_*` sets
+declare `curate_against = ""`, so they keep the sanity-probe overlaps the
+`balanced_*` sets drop (16 rows for 947, 22 for 1011).
+
+The `balanced_*` sets declare `[splits]` rather than a single `data.csv`, but
+their partition *was* drawn by `draw_partition()` from
+`provenance/<n>x<n>data.csv` with the defaults above. Pinning it as rows means
+reproducing it no longer depends on reproducing Python's `random.Random()`
+shuffle.
 
 `published_286` declares no holdout deliberately. Its `train.csv` / `test.csv`
 reproduce the **published partition**, recovered from
@@ -101,6 +118,51 @@ reproduce the **published partition**, recovered from
 `descFile`/`seqIndex` columns back to the original sequence files; curating it
 would change that partition and it would stop reproducing the paper. It is the
 control: the same code path over the paper's own data.
+
+## How the filter chooses C
+
+The filter stage fits an L1-penalised linear SVC, which minimises
+`‖w‖₁ + C·Σ loss`. Because C multiplies the *loss*, the effective penalty
+weight is `1/C`: **higher C means weaker regularisation and more descriptors**.
+This is the opposite of the lasso convention, where `λ` multiplies the penalty.
+A descriptor is "selected" when its weight is exactly zero — the `‖w‖₁` corner
+puts a dead zone at the origin, so selection is a structural property, not a
+small-number test.
+
+C is chosen by cross-validation over a log-spaced grid (`Cmin`, `Cmax`, `nC`).
+Two rules are available, set by `[filter] seTol`:
+
+| `seTol` | rule |
+|---:|---|
+| `0` | **the published rule.** C is the `argmax` of mean CV accuracy, then refined by Powell. This is what `published-params.toml` uses and what reproduces the paper. |
+| `> 0` | **the one-standard-error rule** (Breiman, Friedman, Olshen & Stone 1984; `glmnet`'s `lambda.1se`). Among grid points whose mean CV accuracy is within `seTol` standard errors of the best, take the **most regularised** — the smallest C the cross-validation cannot distinguish from the peak. |
+
+Why the second rule exists: L1 support grows steeply with C while CV accuracy
+plateaus, so `argmax` compares statistically tied points and lands wherever fold
+noise puts it inside the plateau — and the plateau extends toward large C. On
+these datasets that means ~160 of 1350 descriptors selected per fold, most of
+them marginal, and two partitions of the same peptides then agree on only a
+third of the selected set (Jaccard 0.327 for 947, 0.487 for 1011). The tie-break
+is what makes selection reproducible. The standard error is `std/sqrt(n_CV)`;
+note the `n_CV` resamples **overlap**, so that understates the true error and
+`seTol = 1` is a tight band — `seTol = sqrt(n_CV)` recovers the full across-fold SD.
+
+**Powell refinement is skipped whenever `seTol > 0`.** Powell's method is a
+derivative-free local optimiser: it minimises by successive line searches,
+building its own direction set, needing no gradient — which is why it suits an
+objective like CV accuracy that has no usable derivative in C. But it minimises
+`-mean CV accuracy`, so refining from the 1-SE rule's C walks straight back to
+the peak and undoes the tie-break; the grid search and the refinement would be
+optimising different things. With the rule active the grid sets the resolution
+instead, so `nC` must be raised: at `nC = 15` over four decades consecutive C
+values differ by a factor of 1.93 — one grid step takes the support from 82 to
+155 descriptors — and the rule has nowhere to land between them. `optFtol` is
+unused while the rule is on.
+
+Configs differing only in this rule are directly comparable:
+
+    configs/published-params.toml   seTol = 0.0,  nC = 15   the paper's
+    configs/onese-params.toml       seTol = 1.0,  nC = 40   1-SE, finer grid
 
 ## Two different questions
 
