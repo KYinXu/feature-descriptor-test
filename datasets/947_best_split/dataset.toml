@@ -1,0 +1,42 @@
+# 947_best_split: one FIXED stratified partition of the 947 data,
+# saved so downstream work has a stable split to build on.
+#
+# HOW IT WAS CHOSEN, AND WHAT THAT COSTS
+# This is seed 1 of the five-seed repeated-holdout experiment
+# (five stratified redraws of the same 1894 rows), kept because it scored HIGHEST of
+# the five. It is therefore the argmax of five draws, and its own held-out
+# score is NOT an unbiased estimate of performance:
+#
+#     this split alone        acc 0.9331 / MCC 0.8679   <- optimistic, do not quote
+#     all 5 seeds, mean+-sd   acc 0.9211 +- 0.0101 / MCC 0.8430 +- 0.0204
+#
+# Quote the five-seed figures. Use this split for work that needs a stable
+# partition (comparing filter variants, iterating on code), NOT for any claim
+# about how well the model performs.
+#
+# SELECTED DESCRIPTORS ARE UNSTABLE on this data. Across the five seeds the
+# intersect_noflip variant selected 76 distinct descriptors, only 5 of them in
+# all five seeds, with mean pairwise Jaccard 0.305. A single run's list does
+# not replicate; the >=4/5-seed set (16 descriptors) is the defensible one.
+#
+# ROW ORDER IS LOAD-BEARING and is the seed-1 shuffle of the pooled data.
+# filter_L1SVC.py draws its CV folds with StratifiedShuffleSplit over the rows
+# as ordered, so reordering these files changes which descriptors come out.
+name = "947_best_split"
+train_split = "train"
+eval_split = "test"
+curate_against = ""
+
+[splits]
+train = "train.csv"
+test = "test.csv"
+
+[labels]
+"1" = "AMP"
+"0" = "decoy"
+
+[meta]
+source = "datasets/retrain_947_archivesplit train.csv + test.csv pooled (1894 rows)"
+split_by = "tools/run.py stratified draw, seed 1, train_fraction 0.85, stratify true"
+reproduce = "pool retrain_947_archivesplit train.csv+test.csv (1894 rows), shuffle row order with python random.Random(1).shuffle, then draw stratified 85/15 at [split] seed = 1"
+selected_on = "held-out score, across 5 seeds -- see the warning above"
