@@ -1,0 +1,25 @@
+descriptor,family,mean,std
+netCharge,trivial physicochemical,2.5034182722187692,3.379850284038128
+QV,dipeptide composition,0.19064014916096955,1.091877987343696
+GL,dipeptide composition,1.1465133623368553,2.6579350036272458
+LP,dipeptide composition,0.5922001243008079,1.8534233542939864
+FQ,dipeptide composition,0.15723430702299565,0.9527834310155731
+PG,dipeptide composition,0.21160969546302053,1.1003520344336428
+pcKR,pairwise composition N(i)/(N(i)+N(j)),0.5630750126742411,0.4059888890720829
+pcMK,pairwise composition N(i)/(N(i)+N(j)),0.1668132537305842,0.3063437545045602
+pcRW,pairwise composition N(i)/(N(i)+N(j)),0.45116775272928894,0.4523265257110394
+pcTA,pairwise composition N(i)/(N(i)+N(j)),0.27660690447324005,0.33841835623016764
+pcVK,pairwise composition N(i)/(N(i)+N(j)),0.4038666000255987,0.3703019251691708
+pcYK,pairwise composition N(i)/(N(i)+N(j)),0.20630763649718734,0.33309471583362865
+_SolventAccessibilityC1,CTD (composition/transition/distribution),0.531080795525171,0.14315991635606762
+_SolventAccessibilityC3,CTD (composition/transition/distribution),0.1853847110006215,0.11312833608358598
+_ChargeT12,CTD (composition/transition/distribution),0.2381168427594779,0.16499903013738582
+_SolventAccessibilityD2075,CTD (composition/transition/distribution),60.52596892479801,21.284601514355135
+_SecondaryStrD3001,CTD (composition/transition/distribution),17.81366687383468,17.855665205858877
+PAAC22,pseudo amino-acid composition,6.746680546923555,2.15138098591378
+MoreauBrotoAutop13_KYTJ820101,MoreauBroto autocorrelation,0.044259167184586695,0.5279131311476238
+MoreauBrotoAutop29_DAYM780201,MoreauBroto autocorrelation,0.0025798632691112484,0.2044186955730685
+tau2_GRAR740104,sequence-order coupling number,10496.363013063019,2663.7505612031746
+tau3_GRAR740104,sequence-order coupling number,8939.712935662414,2660.6140463671627
+tau4_GRAR740104,sequence-order coupling number,8500.22839026908,2951.7488926415112
+QSO4_GRAR740104,quasi-sequence-order,3.7352392790553135e-07,8.948829462357089e-07
